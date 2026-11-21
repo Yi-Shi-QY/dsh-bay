@@ -9,6 +9,7 @@ import {
   IconNewChatOutlineMedium,
   IconPlayOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ProjectOverviewIcon } from './WorkbenchActionIcons.tsx'
 import type { WorkbenchDirectory } from './frame-settings-adapter.ts'
 import type { WorkbenchProjectV1, WorkbenchSessionEntryV1 } from '../workbench-directory-contract.ts'
 import type { BayAgentControllerV1, BayAgentControllerSnapshotV1 } from './workbench-bay-agent-work.ts'
@@ -54,7 +55,7 @@ export function WorkbenchProjectOverview({ project, directory, workbenchId, task
   return <section className={css.overview} aria-label={t('project.overview')}>
     <header className={css.header}>
       <div className={css.headerIdentity}>
-        <span className={css.icon}><IconFolderOpenOutlineMedium size={25} /></span>
+        <span className={css.icon}><ProjectOverviewIcon size={25} /></span>
         <div className={css.headerCopy}>
           <span className={css.eyebrow}>{t('project.overview')}</span>
           <h2>{project.name}</h2>

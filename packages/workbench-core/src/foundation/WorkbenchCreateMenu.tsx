@@ -1,6 +1,7 @@
 import { useWorkbenchLocale } from './workbench-locale.ts'
 import { useState, type ReactNode } from 'react'
-import { Menu, MenuItemButton, IconPlusOutlineMedium, IconFolderOpenOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, MenuItemButton, IconPlusOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ImportWorkbenchIcon } from './WorkbenchActionIcons.tsx'
 import { WORKBENCH_LAYOUT_PRESETS, type WorkbenchLayoutPresetId } from './workbench-layout-presets.ts'
 import { WorkbenchPresetIcon } from './WorkbenchPresetIcon.tsx'
 import css from './WorkbenchCreateMenu.module.css'
@@ -21,7 +22,7 @@ export function WorkbenchCreateMenu({ anchor, onSelect, onImport }: {
     </MenuItemButton>
     {onImport ? <button type="button" role="menuitem" tabIndex={-1} className={css.importButton}
       aria-label={t('home.importWorkbenchPackage')} title={t('home.importWorkbenchPackage')} onClick={() => { setOpen(false); onImport() }}>
-      <IconFolderOpenOutlineMedium size={18} />
+      <ImportWorkbenchIcon size={18} />
     </button> : null}
     </div>
     <div className={css.layouts} role="group" aria-label={t('home.areaLayout')}>

@@ -2,10 +2,10 @@ import { useWorkbenchLocale } from './workbench-locale.ts'
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import {
   Button, Input, Pill,
-  IconFolderOpenOutlineMedium, IconPlusOutlineMedium,
+  IconDownloadOutlineMedium, IconPlusOutlineMedium,
   IconSearchOutlineMedium, IconPanelLeftOutlineMedium,
   IconAppsAddOutlineMedium, IconNewChatOutlineMedium, IconSettingsOutlineMedium,
-  IconArchiveOutlineMedium, IconGlobeOutlineMedium, IconChevronRightOutlineMedium,
+  IconArchiveOutlineMedium, IconUnarchiveOutlineMedium, IconGlobeOutlineMedium, IconChevronRightOutlineMedium,
   IconPinOutlineMedium, IconPinFillMedium, Menu, IconEllipsisOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DESKTOP_SETTINGS_CONTEXT, settingsTargetWritable, type WorkbenchSettingsOpenOptionsV1 } from './settings-context.ts'
@@ -19,6 +19,7 @@ import { areasOf } from './document-v3.ts'
 import { workbenchAreas } from './area-identity.ts'
 import { WorkbenchCreateDialog } from './WorkbenchCreateDialog.tsx'
 import { WorkbenchCreateMenu } from './WorkbenchCreateMenu.tsx'
+import { ImportWorkbenchIcon } from './WorkbenchActionIcons.tsx'
 import type { WorkbenchLayoutPresetId } from './workbench-layout-presets.ts'
 import { WorkbenchHomeNavigation } from './WorkbenchHomeNavigation.tsx'
 import css from './WorkbenchHome.module.css'
@@ -107,7 +108,7 @@ export function WorkbenchHome({ value, initialSelectedId, directory, editors = [
       <header className={css.hero}>
         <div><h1>{t('home.yourWorkbenches')}</h1><p className={css.heroCopy}>{t('home.organizeYourConversationsFilesAndToolsIn')}</p></div>
         <div className={css.heroActions} role="group" aria-label={t('home.workbenchShortcuts')}>
-          <Button variant="outline" icon={<IconFolderOpenOutlineMedium size={16} />} onClick={() => navigate?.({ section: 'sharing', shareMode: 'import' })}>{t('home.importWorkbenchPackage')}</Button>
+          <Button variant="outline" icon={<ImportWorkbenchIcon />} onClick={() => navigate?.({ section: 'sharing', shareMode: 'import' })}>{t('home.importWorkbenchPackage')}</Button>
           <WorkbenchCreateMenu onSelect={setCreatePreset} onImport={navigate ? () => navigate({ section: 'sharing', shareMode: 'import' }) : undefined} anchor={props => <Button variant="primary" icon={<IconPlusOutlineMedium size={16} />} {...props}>{t('home.createWorkbench')}</Button>} />
         </div>
       </header>
@@ -151,16 +152,16 @@ export function WorkbenchHome({ value, initialSelectedId, directory, editors = [
                 <button type="button" className={css.sidebarPin} aria-label={pinned ? t('home.pinnedToTheDshSidebar') : t('home.pinToTheDshSidebar')} title={pinned ? t('home.unpinFromTheDshSidebar') : t('home.pinToTheDshSidebar')} aria-pressed={pinned} disabled={!directory.setSidebarPinned || !!action.states['pin-' + row.workbenchId]?.busy} onClick={() => void action.run('pin-' + row.workbenchId, () => directory.setSidebarPinned!(row.workbenchId, !pinned))}>{pinned ? <IconPinFillMedium size={14} /> : <IconPinOutlineMedium size={14} />}{pinned ? t('home.pinned') : t('home.pinToSidebar')}</button>
                 <div className={css.rowUtilities}>
                   {browser ? <Button size="sm" aria-label={t('home.takeBackControl1', { value1: row.name })} title={t('home.takeBackControlFromTheBrowser')} disabled={busyId !== undefined || !windowController?.reclaim} onClick={() => void reclaimBrowser(row.workbenchId)}>{reclaiming ? t('home.takingBackControl') : t('home.takeBackControl')}</Button> : null}
-                  {row.archivedAt ? <Button size="sm" aria-label={t('home.restoreWorkbench1', { value1: row.name })} title={t('home.restoreWorkbench')} disabled={browser || busyId !== undefined} onClick={() => void restore(row.workbenchId)}><IconArchiveOutlineMedium size={14} /></Button> : null}
+                  {row.archivedAt ? <Button size="sm" aria-label={t('home.restoreWorkbench1', { value1: row.name })} title={t('home.restoreWorkbench')} disabled={browser || busyId !== undefined} onClick={() => void restore(row.workbenchId)}><IconUnarchiveOutlineMedium size={14} /></Button> : null}
                   <Button size="sm" icon={<IconSettingsOutlineMedium size={14} />} onClick={() => navigate?.({ section: 'workbenches', workbenchId: row.workbenchId })}>{t('action.manage')}</Button>
-                  <Menu open={menuId === row.workbenchId} onClose={() => setMenuId(undefined)} align="end" portal autoFocus anchor={<Button size="sm" aria-label={t('home.moreActions') + row.name} aria-haspopup="menu" aria-expanded={menuId === row.workbenchId} onClick={() => setMenuId(row.workbenchId)}><IconEllipsisOutlineMedium size={16} /></Button>} items={[{ id: 'export', label: t('home.exportWorkbench'), disabled: browser || !!row.archivedAt }, { id: 'archive', label: row.archivedAt ? t('home.restoreWorkbench') : t('home.archiveWorkbench'), disabled: browser || busyId !== undefined }]} onSelect={id => { setMenuId(undefined); if (id === 'export') navigate?.({ section: 'sharing', workbenchId: row.workbenchId, shareMode: 'export' }); else if (row.archivedAt) void restore(row.workbenchId); else void archive(row.workbenchId) }} />
+                  <Menu open={menuId === row.workbenchId} onClose={() => setMenuId(undefined)} align="end" portal autoFocus anchor={<Button size="sm" aria-label={t('home.moreActions') + row.name} aria-haspopup="menu" aria-expanded={menuId === row.workbenchId} onClick={() => setMenuId(row.workbenchId)}><IconEllipsisOutlineMedium size={16} /></Button>} items={[{ id: 'export', label: t('home.exportWorkbench'), icon: <IconDownloadOutlineMedium size={16} />, disabled: browser || !!row.archivedAt }, { id: 'archive', label: row.archivedAt ? t('home.restoreWorkbench') : t('home.archiveWorkbench'), icon: row.archivedAt ? <IconUnarchiveOutlineMedium size={16} /> : <IconArchiveOutlineMedium size={16} />, disabled: browser || busyId !== undefined }]} onSelect={id => { setMenuId(undefined); if (id === 'export') navigate?.({ section: 'sharing', workbenchId: row.workbenchId, shareMode: 'export' }); else if (row.archivedAt) void restore(row.workbenchId); else void archive(row.workbenchId) }} />
                 </div>
               </div>
               <div className={css.rowFeedback}>{browser ? <span role="status">{reclaiming ? t('home.waitingForTheBrowserToReleaseControl') : t('home.takeBackControlFromTheBrowserBefore')}</span> : null}{action.states['reclaim-' + row.workbenchId]?.error || action.states['reclaim-' + row.workbenchId]?.busy ? action.feedback('reclaim-' + row.workbenchId) : null}{action.states['pin-' + row.workbenchId]?.error || action.states['pin-' + row.workbenchId]?.busy ? action.feedback('pin-' + row.workbenchId) : null}{action.states[row.workbenchId]?.error || action.states[row.workbenchId]?.busy ? action.feedback(row.workbenchId) : null}</div>
             </article>
           })}</div>
             <section className={css.addWorkbenchCard} aria-label={t('home.addWorkbench')}>
-              <Button className={css.addWorkbenchAction} aria-label={t('home.importWorkbenchPackage')} disabled={!navigate} onClick={() => navigate?.({ section: 'sharing', shareMode: 'import' })}><span className={css.addWorkbenchIcon}><IconFolderOpenOutlineMedium size={20} /></span><span className={css.addWorkbenchCopy}><strong>{t('home.importWorkbenchPackage')}</strong><small>{t('home.continueWithAnExistingWorkspace')}</small></span><IconChevronRightOutlineMedium size={16} /></Button>
+              <Button className={css.addWorkbenchAction} aria-label={t('home.importWorkbenchPackage')} disabled={!navigate} onClick={() => navigate?.({ section: 'sharing', shareMode: 'import' })}><span className={css.addWorkbenchIcon}><ImportWorkbenchIcon size={20} /></span><span className={css.addWorkbenchCopy}><strong>{t('home.importWorkbenchPackage')}</strong><small>{t('home.continueWithAnExistingWorkspace')}</small></span><IconChevronRightOutlineMedium size={16} /></Button>
               <WorkbenchCreateMenu onSelect={setCreatePreset} anchor={props => <Button className={css.addWorkbenchAction} aria-label={t('home.createWorkbench')} {...props}><span className={css.addWorkbenchIcon} data-accent><IconPlusOutlineMedium size={20} /></span><span className={css.addWorkbenchCopy}><strong>{t('home.createWorkbench')}</strong><small>{t('home.startFromScratchOrUseALayout')}</small></span><IconChevronRightOutlineMedium size={16} /></Button>} />
             </section>
           </aside>

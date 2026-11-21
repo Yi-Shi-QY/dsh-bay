@@ -190,6 +190,10 @@
   color: var(--dsw-alias-label-link);
 }
 
+.browserWorkspaceBar .browserWorkspaceReclaim svg {
+  stroke-width: 1.3;
+}
+
 .browserWorkspaceBar .browserWorkspaceReclaim:hover:not(:disabled),
 .browserWorkspaceBar .browserWorkspaceReclaim:focus-visible {
   color: var(--dsw-alias-label-link);
