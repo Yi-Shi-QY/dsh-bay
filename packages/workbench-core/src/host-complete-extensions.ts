@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFile, mkdir, writeFile, copyFile } from 'node:fs/promises'
+import { readFile, lstat, mkdir, writeFile, copyFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { WorkbenchRecordV2 } from './foundation/persistence.ts'
 import { areasOf } from './foundation/document-v3.ts'
@@ -25,6 +25,8 @@ export interface CompleteExtensions {
   install(extensions: CompleteExtensionLock[], directory: string, jobId: string, signal?: AbortSignal): Promise<{ restartRequired: boolean; transactionId?: string; consents?: Record<string, WorkbenchExtensionConsentV1> }>
   /** Every inner-page extension that would stop `collect`, listed instead of failing on the first. */
   exportProblems?(record: WorkbenchRecordV2, platform: CompletePlatform): Promise<WorkbenchBundleExtensionProblemV1[]>
+  inspectCandidate?(file: string, kind: 'source' | 'artifact', signal?: AbortSignal): Promise<{ dependency: NonNullable<CompleteExtensionLock['distribution']>; platforms: CompletePlatform[] }>
+  verifyEmbedded?(bytes: Uint8Array, lock: CompleteExtensionLock, platform: CompletePlatform): Promise<void>
 }
 
 /** Reuses the DSH distribution installer; the complete archive is never buffered. */
@@ -35,6 +37,13 @@ export function createCompleteExtensions(options: HostDistributionOptions, migra
     if (!Array.isArray(declared) || declared.some(value => !['win32', 'darwin', 'linux'].includes(value)) || !declared.length) throw new Error('扩展需要声明支持的系统 dsh.workbench.platforms。')
     return declared as CompletePlatform[]
   }
+  const verifyEmbedded: NonNullable<CompleteExtensions['verifyEmbedded']> = async (bytes, lock, platform) => {
+    const embedded = await inspectDistributionArtifact(bytes, options.peerAvailable, { allowForbiddenIdentity: true })
+    if (!lock.distribution || !sameDistributionArtifact(embedded.dependency, lock.distribution)) throw new Error('包内扩展制品与锁定身份不一致：' + lock.packageName)
+    const manifest = JSON.parse(embedded.files.get('package.json')!.toString('utf8'))
+    const declared = platformDeclaration(manifest)
+    if (JSON.stringify([...declared].sort()) !== JSON.stringify([...lock.platforms].sort()) || !declared.includes(platform)) throw new Error('扩展不支持所选目标系统，或系统声明与锁不一致：' + lock.packageName)
+  }
   const check: CompleteExtensions['check'] = async (extensions, platform, packageDirectory) => {
     const result: CompleteExtensionCheck[] = []
     for (const extension of extensions) {
@@ -44,11 +53,7 @@ export function createCompleteExtensions(options: HostDistributionOptions, migra
         if (extension.artifactPath) {
           if (!packageDirectory) throw new Error('缺少待检查的工作台包目录。')
           const bytes = new Uint8Array(await readFile(resolvePortablePath(packageDirectory, extension.artifactPath)))
-          const embedded = await inspectDistributionArtifact(bytes, options.peerAvailable, { allowForbiddenIdentity: true })
-          if (!sameDistributionArtifact(embedded.dependency, extension.distribution)) throw new Error('包内扩展制品与权限清单不一致：' + extension.packageName)
-          const manifest = JSON.parse(embedded.files.get('package.json')!.toString('utf8'))
-          const declaredPlatforms = platformDeclaration(manifest)
-          if (JSON.stringify([...declaredPlatforms].sort()) !== JSON.stringify([...extension.platforms].sort()) || !declaredPlatforms.includes(platform)) throw new Error('扩展系统兼容声明与 V6 锁不一致：' + extension.packageName)
+          await verifyEmbedded(bytes, extension, platform)
         }
         const present = await installer.check(extension.distribution)
         if (!present.present) { result.push({ extension, state: extension.artifactPath ? 'install' : 'manual', message: extension.artifactPath ? '使用包内离线制品安装' : '此扩展需要在接收方先行安装' }); continue }
@@ -72,7 +77,16 @@ export function createCompleteExtensions(options: HostDistributionOptions, migra
     }
     return result
   }
-  return { check,
+  return { check, verifyEmbedded,
+    async inspectCandidate(file, kind, signal) {
+      const info = await lstat(kind === 'source' ? path.join(file, 'package.json') : file)
+      if (!info.isFile() || info.size > 64 * 1024 * 1024) throw new Error('扩展声明或制品必须是大小符合限制的普通文件。')
+      const { dependency, files } = kind === 'source'
+        ? await prepareDistributionArtifact(file, options.peerAvailable, { allowForbiddenIdentity: true })
+        : await inspectDistributionArtifact(await readFile(file, { signal }), options.peerAvailable, { allowForbiddenIdentity: true })
+      signal?.throwIfAborted()
+      return { dependency, platforms: platformDeclaration(JSON.parse(files.get('package.json')!.toString('utf8'))) }
+    },
     async exportProblems(record, platform) {
       const editors = completeExternalEditors(record)
       if (editors.length === 0) return []

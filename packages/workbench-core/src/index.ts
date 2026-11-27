@@ -94,6 +94,7 @@ import { installWorkbenchHostDirectSourceInstallRoute } from './host-direct-sour
 import { WorkbenchSettingsSchema, WORKBENCH_SETTINGS_NAMESPACE } from './host-layout-settings.ts'
 import { installWorkbenchBrowserWindowController } from './host-browser-window-controller.ts'
 import { installWorkbenchCreatorSkillProvider } from './workbench-creator-skill.ts'
+import { installWorkbenchCreatorPackageTool } from './host-workbench-creator-package.ts'
 
 /**
  * DSH 0.1.7 projects live Workbench layout state through the plugin Config
@@ -129,6 +130,7 @@ export function apply(ctx: WorkbenchCoreHostContextV1): void {
   const settings = context.get?.('settings') as { register?: (namespace: string, schema: unknown) => void } | undefined
   settings?.register?.(WORKBENCH_SETTINGS_NAMESPACE, WorkbenchSettingsSchema)
   const disposeCreatorSkill = installWorkbenchCreatorSkillProvider(context.get?.('skills') as never)
+  const disposeCreatorPackageTool = typeof context.get === 'function' ? installWorkbenchCreatorPackageTool(context as never) : undefined
   installWorkbenchCoreProfileServices(context as WorkbenchCoreHostContextV1 & { get<T = unknown>(name: string): T | undefined; provide(name: string, value: unknown): unknown })
   const disposeDirectoryHost = installWorkbenchDirectoryHost(context as never)
   if (!context.get?.(WORKBENCH_COMPLETE_MIGRATIONS, false)) context.provide(WORKBENCH_COMPLETE_MIGRATIONS, new CompleteMigrationRegistry())
@@ -175,5 +177,5 @@ export function apply(ctx: WorkbenchCoreHostContextV1): void {
     disposeHostRoutes = installHostRoutes(context)
     installWorkbenchCreatorSkillProvider(context.get?.('skills') as never)
   }
-  context.effect?.(() => () => { disposeCreatorSkill?.(); disposeNativeAccess?.(); disposeAgentAssembly?.(); disposeBayAgent?.(); disposeHostRoutes?.(); disposeDirectoryHost?.(); runtime.dispose() }, 'workbench-core: runtime')
+  context.effect?.(() => () => { disposeCreatorPackageTool?.(); disposeCreatorSkill?.(); disposeNativeAccess?.(); disposeAgentAssembly?.(); disposeBayAgent?.(); disposeHostRoutes?.(); disposeDirectoryHost?.(); runtime.dispose() }, 'workbench-core: runtime')
 }

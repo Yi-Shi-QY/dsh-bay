@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, readdir, rm, lstat, stat, writeFile, rename } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
 import type { HostWorkbenchAccess } from './host-workbench-access.ts'
@@ -12,13 +12,18 @@ import type { HostWorkbenchDirectory } from './host-workbench-directory.ts'
 import type { FileWorkbenchV1 } from './workbench-directory-contract.ts'
 import { canonicalJson } from './foundation/workbench-sharing.ts'
 import { WORKBENCH_DSH_GENERATION } from './release-compatibility.ts'
-import { areasOf } from './foundation/document-v3.ts'
+import { areasOf, validateWorkbenchDocumentV3 } from './foundation/document-v3.ts'
 import type { WorkbenchSessionCheckpointSource } from './workbench-session-checkpoint.ts'
 import type { WorkbenchSessionCheckpointRestorer } from './workbench-session-checkpoint.ts'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import { existsSync } from 'node:fs'
-import type { CompleteExtensions } from './host-complete-extensions.ts'
+import { completeExternalEditors, type CompleteExtensions } from './host-complete-extensions.ts'
 import type { CompleteExtensionLock, CompletePlatform } from './workbench-complete-contract.ts'
+import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
+import { verifyWorkbenchSessionCheckpoints } from './host-workbench-session-checkpoint.ts'
+import { validateWorkbenchRelations } from './foundation/area-identity.ts'
+import { validateTargetName } from './host-workbench-complete-files.ts'
+import { orderedDistributionDependencies } from './foundation/workbench-package-v4.ts'
 
 interface BundleRouteOptions {
   directory: HostWorkbenchDirectory
@@ -206,7 +211,7 @@ function portableImportedRecord(source: FileWorkbenchV1['record'], workbenchId: 
   return record
 }
 
-const bundlePlatform = (): CompletePlatform => {
+export const bundlePlatform = (): CompletePlatform => {
   if (process.platform === 'win32' || process.platform === 'darwin' || process.platform === 'linux') return process.platform
   throw new Error('当前系统不支持工作台扩展打包。')
 }
@@ -240,7 +245,7 @@ async function extensionPayload(extensions: CompleteExtensions, record: FileWork
   return { entries, externalDependencies, notices: collected.notices.map(notice => ({ sessionKey: notice.packageName, reason: notice.reason })) }
 }
 
-export async function buildExport(directory: HostWorkbenchDirectory, workbenchId: string, kind: WorkbenchBundleKind, checkpoint?: WorkbenchSessionCheckpointSource, extensions?: CompleteExtensions, onProgress?: (progress: WorkbenchBundleProgressV1<WorkbenchBundleExportStage>) => void) {
+export async function buildExport(directory: HostWorkbenchDirectory, workbenchId: string, kind: WorkbenchBundleKind, checkpoint?: WorkbenchSessionCheckpointSource, extensions?: CompleteExtensions, onProgress?: (progress: WorkbenchBundleProgressV1<WorkbenchBundleExportStage>) => void, signal?: AbortSignal) {
   const report = onProgress ?? (() => {})
   report({ stage: 'collect', done: 0, total: 0 })
   const definition = directory.definition(workbenchId)
@@ -291,8 +296,8 @@ export async function buildExport(directory: HostWorkbenchDirectory, workbenchId
       report({ stage: 'sessions', done: index, total: checkpointable.length })
       const sessionId = entry.sessionId!
       try {
-        await checkpoint.flushLiveSessionLog(sessionId)
-        const session = await checkpoint.sessionLogZipEntries(sessionId)
+        await checkpoint.flushLiveSessionLog(sessionId, signal)
+        const session = await checkpoint.sessionLogZipEntries(sessionId, signal)
         for await (const item of session) {
           if (item.path === 'attachments-missing.txt') throw new Error(`Session ${sessionId} checkpoint is missing one or more attachments`)
           const content = item.content !== undefined ? new TextEncoder().encode(item.content)
@@ -302,6 +307,7 @@ export async function buildExport(directory: HostWorkbenchDirectory, workbenchId
           entries.push({ path: `sessions/checkpoints/${sessionId}/${item.path}`, kind: 'session-checkpoint', content })
         }
       } catch (error) {
+        signal?.throwIfAborted()
         notices.push({ sessionKey, reason: `会话记录无法读取，已跳过：${error instanceof Error ? error.message : String(error)}` })
         for (let index = entries.length - 1; index >= 0; index -= 1) {
           if (entries[index]!.path.startsWith(`sessions/checkpoints/${sessionId}/`)) entries.splice(index, 1)
@@ -362,7 +368,7 @@ function importedPayloadPath(value: string): string {
 }
 
 /** Confirms every declared external dependency is present, embedded, and matches its digest. */
-function verifyEmbeddedExtensions(bundle: Awaited<ReturnType<typeof readWorkbenchBundle>>): void {
+function verifyEmbeddedExtensions(bundle: Awaited<ReturnType<typeof readWorkbenchBundle>>): CompleteExtensionLock[] {
   const declared = bundle.manifest.externalDependencies ?? []
   const lockEntry = bundle.manifest.entries.find(entry => entry.path === 'meta/extensions.lock.json' && !entry.deleted)
   const lockObject = lockEntry && bundle.objects.find(object => object.digest === lockEntry.digest)
@@ -378,6 +384,108 @@ function verifyEmbeddedExtensions(bundle: Awaited<ReturnType<typeof readWorkbenc
     const embedded = bundle.manifest.entries.find(entry => entry.path === lock.artifactPath && entry.kind === 'extension' && !entry.deleted)
     if (!embedded || embedded.digest !== `sha256:${lock.artifactSha256}`) throw new Error(`扩展制品缺失或摘要不符：${lock.packageName}`)
   }
+  return locks
+}
+
+function bundleImportLayout(bundle: Awaited<ReturnType<typeof readWorkbenchBundle>>): FileWorkbenchV1 {
+  const layout = bundle.objects.find(object => object.digest === bundle.manifest.entries.find(entry => entry.path === 'layout.json')?.digest)
+  if (!layout) throw new Error('工作台包缺少布局定义。')
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(layout.content)) as FileWorkbenchV1
+}
+
+function bundleSessionIdentities(source: FileWorkbenchV1) {
+  const sourceCatalog = source.record.sessionCatalog ?? {}
+  const sessionIds = Object.create(null) as Record<string, string>
+  const sessionMap = Object.create(null) as Record<string, string>
+  for (const [sessionKey, entry] of Object.entries(sourceCatalog)) {
+    const targetSessionId = randomUUID()
+    sessionIds[entry.sessionId ?? entry.sessionKey] = targetSessionId
+    sessionMap[sessionKey] = targetSessionId
+  }
+  return { sourceCatalog, sessionIds, sessionMap }
+}
+
+export async function verifyWorkbenchBundleForCreator(bytes: Uint8Array, options: {
+  platform: CompletePlatform
+  extensions?: CompleteExtensions | undefined
+  attachments?: AttachmentStore | undefined
+  signal?: AbortSignal | undefined
+  onStage: (stage: 'archive' | 'layout' | 'extensions' | 'sessions' | 'files') => void
+}) {
+  options.onStage('archive')
+  options.signal?.throwIfAborted()
+  const bundle = await readWorkbenchBundle(bytes)
+  const objects = new Map(bundle.objects.map(object => [object.digest, object.content]))
+  options.onStage('layout')
+  const source = bundleImportLayout(bundle)
+  if (![1, 2].includes(source.schemaVersion) || typeof source.record?.name !== 'string' || !source.record.name.trim() || !validateWorkbenchDocumentV3(source.record.document)) throw new Error('工作台定义无效。')
+  validateWorkbenchRelations(source.record)
+  options.onStage('extensions')
+  const locks = verifyEmbeddedExtensions(bundle)
+  for (const editorId of completeExternalEditors(source.record)) {
+    if (!locks.some(lock => lock.editorIds.includes(editorId))) throw new Error(`包中没有提供内页 ${editorId} 的扩展锁。`)
+  }
+  const dependencies = locks.map(lock => {
+    if (!lock.distribution || lock.distribution.packageName !== lock.packageName || lock.distribution.version !== lock.version
+      || lock.distribution.moduleId !== lock.moduleId || lock.distribution.archiveSha256 !== lock.artifactSha256
+      || lock.distribution.exportPolicy !== lock.exportPolicy || canonicalJson([...lock.editorIds].sort()) !== canonicalJson(lock.distribution.editorScopes.map(row => row.editorId).sort())) throw new Error(`扩展缺少一致的安装身份：${lock.packageName}`)
+    return lock.distribution
+  })
+  if (new Set(dependencies.map(row => row.packageName)).size !== dependencies.length) throw new Error('包内扩展名称重复。')
+  orderedDistributionDependencies(dependencies)
+  for (const lock of locks) {
+    options.signal?.throwIfAborted()
+    if (lock.exportPolicy !== 'embed') throw new Error(`扩展 ${lock.packageName} 未内嵌，无法验证离线迁移。`)
+    const entry = bundle.manifest.entries.find(row => row.path === lock.artifactPath && row.kind === 'extension' && !row.deleted)
+    const content = entry && objects.get(entry.digest)
+    if (!content || !options.extensions?.verifyEmbedded) throw new Error(`无法在当前环境验证扩展制品：${lock.packageName}`)
+    await options.extensions.verifyEmbedded(content, lock, options.platform)
+  }
+  options.onStage('sessions')
+  const checkpointEntries = bundle.manifest.entries.flatMap(entry => {
+    const sourceSessionId = entry.path.split('/')[2]
+    if (entry.deleted || entry.kind !== 'session-checkpoint' || !entry.path.startsWith('sessions/checkpoints/') || !sourceSessionId) return []
+    return [{ sourceSessionId, path: entry.path, content: objects.get(entry.digest)! }]
+  })
+  const sessionCount = await verifyWorkbenchSessionCheckpoints({ ...bundleSessionIdentities(source), entries: checkpointEntries, targetRoot: path.resolve(tmpdir(), `.dshbay-check-${randomUUID()}`) }, options.attachments, options.signal)
+  options.onStage('files')
+  const targetPaths = new Map<string, string>()
+  for (const entry of bundle.manifest.entries) {
+    options.signal?.throwIfAborted()
+    if (entry.deleted) continue
+    let target: string
+    if (entry.path.startsWith(PROJECT_META_PREFIX)) {
+      const [, projectId, ...rest] = entry.path.split('/')
+      const project = projectId && source.record.projects?.[projectId]
+      if (!project || rest.length === 0) throw new Error(`工作台包含未登记项目的资料：${entry.path}`)
+      target = `${project.relativePath}/.dshbay/${rest.join('/')}`
+    } else {
+      if (!['project-file', 'session-checkpoint', 'attachment', 'extension', 'environment', 'memory', 'task'].includes(entry.kind)) continue
+      target = importedPayloadPath(entry.path)
+    }
+    try { validateTargetName(target, options.platform) }
+    catch (error) { throw new Error(`无法在 ${options.platform} 导入包内文件：${entry.path}。${error instanceof Error ? error.message : String(error)}`, { cause: error }) }
+    const key = options.platform === 'linux' ? target : target.normalize('NFC').toLowerCase()
+    if (targetPaths.has(key)) throw new Error(`包内文件导入后路径冲突：${entry.path} 和 ${targetPaths.get(key)}`)
+    targetPaths.set(key, entry.path)
+  }
+  for (const key of targetPaths.keys()) {
+    for (let slash = key.lastIndexOf('/'); slash >= 0; slash = key.lastIndexOf('/', slash - 1)) {
+      const parent = targetPaths.get(key.slice(0, slash))
+      if (parent) throw new Error(`包内文件与目录冲突：${parent} 和 ${targetPaths.get(key)}`)
+    }
+  }
+  for (const project of [...Object.values(source.record.projects ?? {}), ...Object.values(source.record.areaProjects ?? {})]) {
+    validateTargetName(project.relativePath, options.platform)
+    const relative = options.platform === 'linux' ? project.relativePath : project.relativePath.normalize('NFC').toLowerCase()
+    for (let end = relative.length; end >= 0; end = relative.lastIndexOf('/', end - 1)) {
+      const entry = targetPaths.get(relative.slice(0, end))
+      if (entry) throw new Error(`包内文件与项目目录冲突：${entry} 和 ${project.relativePath}`)
+    }
+  }
+  const summary = inspection(bundle)
+  return { kind: bundle.manifest.kind, snapshotId: bundle.manifest.snapshotId, dshVersion: bundle.manifest.dshVersion, bytes: bytes.byteLength, fileCount: summary.fileCount, projectFileCount: summary.projectFileCount, sessionCount,
+    extensions: locks.map(lock => ({ packageName: lock.packageName, version: lock.version, editorIds: lock.editorIds, artifactSha256: lock.artifactSha256 })) }
 }
 
 const JOB_RETENTION_MS = 30 * 60_000
@@ -465,19 +573,9 @@ export function installWorkbenchBundleRoute(connection: HostConnectionHandle, op
       verifyEmbeddedExtensions(bundle)
       if (bundle.manifest.kind !== 'template' && bundle.manifest.kind !== 'complete') throw new Error('不支持的工作台包类型。')
       await directory.checkCreateLocation(parentPath, folderName)
-      const layout = bundle.objects.find(object => object.digest === bundle.manifest.entries.find(entry => entry.path === 'layout.json')?.digest)
-      if (!layout) throw new Error('工作台包缺少布局定义。')
-      const source = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(layout.content)) as FileWorkbenchV1
+      const source = bundleImportLayout(bundle)
       const workbenchId = `${source.record.workbenchId}-import-${randomUUID().slice(0, 12)}`.slice(0, 180)
-      const sourceCatalog = source.record.sessionCatalog ?? {}
-      const sessionIds: Record<string, string> = {}
-      const sessionMap: Record<string, string> = {}
-      for (const [sessionKey, entry] of Object.entries(sourceCatalog)) {
-        const sourceSessionId = entry.sessionId ?? entry.sessionKey
-        const targetSessionId = randomUUID()
-        sessionIds[sourceSessionId] = targetSessionId
-        sessionMap[sessionKey] = targetSessionId
-      }
+      const { sourceCatalog, sessionIds, sessionMap } = bundleSessionIdentities(source)
       const checkpointEntries: { sourceSessionId: string; path: string; content: Uint8Array }[] = []
       staging = await mkdtemp(path.join(parentPath, '.dshbay-import-'))
       const entryTotal = bundle.manifest.entries.length

@@ -187,6 +187,16 @@ The `independent` value is deliberate: the same Area can contain multiple conver
 
 New complete Workbench exports use V6; the importer also reads v0.1 V5. Declare supported operating systems in `dsh.workbench.platforms` (`win32`, `darwin`, `linux`) and test each declared system. Do not claim a platform based on build success alone. V6 prepares files/layout first, obtains recipient consent for exact extension artifacts, waits for a user-controlled DSH restart when needed, then restores Session events, extension data and page configuration before publication. Existing `exportState/importState` remain required for page configuration. A Host extension that owns Session events or extra Workbench data must register an identity-bound provider with `workbenchCompleteMigrations`; each event/data key declares its schema version, and restore must be idempotent for the supplied job ID. Never migrate Profile settings/credentials or activate agents while restoring. `reference` and `forbid` dependencies are listed but do not embed executable artifacts.
 
+### Check Workbench package delivery
+
+In a desktop Creator session, use the `workbench_package_check` tool before handing off an inner-page extension. Paths are relative to the Session's starting directory, and `platform` can be `win32`, `darwin`, or `linux` (default: this Host).
+
+1. Call `{"action":"extension","path":"."}` on the extension source. After building, run the same action on the exact `.tgz` you will hand off. Check the declared files, dependency closure, target platform, embedding policy, editor IDs, and SHA-256. `requires` names other extensions to include in the test.
+2. Install that candidate in a separate test Profile, add the inner page to a test Workbench, and call `{"action":"export","kind":"complete"}` from a Creator Session belonging to that Workbench. This runs the real collector and checks the resulting archive in memory. Report blockers and any skipped Sessions or files; `passed-with-notices` is not a complete migration.
+3. Use the normal Workbench export, place the resulting original `.dshbay.zip` inside the Session's starting directory, and call `{"action":"archive","path":"example.dshbay.zip"}`. Report the archive summary and whether it contains the candidate SHA-256 and editor IDs. Do not unpack and repack the archive to get it to pass.
+
+The tool does not write an exported archive, import data, or install extensions. It checks dependencies available on the current Host. Validate activation, Host routes, restored editor state, and real cross-machine behavior by importing into a clean recipient Profile. If the tool is unavailable, say so and report only the checks actually run.
+
 ### Upgrade an existing editor for V6 portability
 
 Treat `缺少内页配置导出处理器` as a failed preflight for a retained page, before the Host export job or archive starts. Inspect the exact live editor row and verify its ID/scope, declaration and runtime metadata; a handler present only in source or a package manifest does not help if `inject()` does not expose it on the registered `workbenchEditor` contribution.

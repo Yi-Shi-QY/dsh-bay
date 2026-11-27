@@ -35,6 +35,8 @@ pnpm build
 
 插件开发者应阅读 [Creator Skill](../packages/workbench-core/presets/workbench-creator/skills/workbench-extension-development/SKILL.md) 和 [扩展规范](../packages/workbench-core/presets/workbench-creator/skills/workbench-extension-development/WORKBENCH-CONTAINER-INNER-PAGE-EXTENSION-SPEC.zh.md)。
 
+在桌面端 Creator 对话中，可以直接说「检查这个内页扩展能不能随工作台迁移」。先检查扩展源码或最终 `.tgz`，再在测试工作台试跑完整导出，最后检查实际导出的 `.dshbay.zip`。检查会给出阻塞原因和下一步，不会安装插件或导入数据。交付前仍应在干净的接收方 Profile 实测内页启动和配置恢复。
+
 ## 验收与分享
 
 复用工作台结构时选模板包；需要迁移项目文件和支持的对话历史时选完整包。两种包都使用 `.dshbay.zip`。导出前检查依赖及要分享的数据；接收方导入时确认兼容性和扩展权限。旧版布局包和对话归档包不能通过当前分享页恢复。详见[工作台包格式](WORKBENCH-PACKAGES.md)。局域网共享只适用于你控制并信任的网络环境。

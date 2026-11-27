@@ -5,7 +5,7 @@ import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-ses
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { serializeSessionLog } from '@deepseek-ai/dsh-session-log-export'
 import { HostWorkbenchDirectory } from '../src/host-workbench-directory.ts'
-import { installWorkbenchBundleRoute } from '../src/host-workbench-bundle-route.ts'
+import { installWorkbenchBundleRoute, verifyWorkbenchBundleForCreator } from '../src/host-workbench-bundle-route.ts'
 import { createRc3WorkbenchSessionCheckpointRestorer } from '../src/host-workbench-session-checkpoint.ts'
 import { readWorkbenchBundle } from '../src/workbench-bundle.ts'
 import { encodeDeterministicZip } from '../src/foundation/workbench-sharing.ts'
@@ -74,7 +74,7 @@ describe('dshbay bundle Host routes', () => {
       try {
         const importHandler = recipientRoute.handlers.get('/api/workbench/bundle/v1/import')!
         const importedResponse = await importHandler(new Request('http://localhost/api/workbench/bundle/v1/import?parentPath=' + encodeURIComponent(root) + '&folderName=recipient', { method: 'POST', body: completeBytes }))
-        expect(importedResponse.ok).toBe(true)
+        expect(importedResponse.ok, await importedResponse.clone().text()).toBe(true)
         const imported = await importedResponse.json() as { switched: boolean; workbenchId: string }
         expect(imported.switched).toBe(false)
         expect(await readFile(join(root, 'recipient', 'project.txt'), 'utf8')).toBe('project')
@@ -163,8 +163,9 @@ describe('dshbay bundle Host routes', () => {
       const recipient = new HostWorkbenchDirectory(join(root, 'recipient-profile'), workspaces as never)
       const recipientRoute = routeWith(recipient, { checkpointRestorer: createRc3WorkbenchSessionCheckpointRestorer(targetPersistence.sessionPersistence) })
       try {
+        await expect(verifyWorkbenchBundleForCreator(bytes, { platform: 'win32', onStage() {} })).resolves.toMatchObject({ sessionCount: 1 })
         const imported = await recipientRoute.handlers.get('/api/workbench/bundle/v1/import')!(new Request('http://localhost/api/workbench/bundle/v1/import?parentPath=' + encodeURIComponent(root) + '&folderName=recipient', { method: 'POST', body: bytes }))
-        expect(imported.ok).toBe(true)
+        expect(imported.ok, await imported.clone().text()).toBe(true)
         const result = await imported.json() as { workbenchId: string }
         const entry = recipient.getSnapshot().value.workbenches[result.workbenchId]?.sessionCatalog?.main
         expect(entry?.sessionId).toBeDefined()

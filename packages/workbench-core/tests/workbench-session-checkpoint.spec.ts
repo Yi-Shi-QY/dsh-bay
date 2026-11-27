@@ -5,7 +5,7 @@ import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local'
 import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { serializeSessionLog } from '@deepseek-ai/dsh-session-log-export'
-import { createRc3WorkbenchSessionCheckpointRestorer } from '../src/host-workbench-session-checkpoint.ts'
+import { createRc3WorkbenchSessionCheckpointRestorer, verifyWorkbenchSessionCheckpoints } from '../src/host-workbench-session-checkpoint.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -15,6 +15,16 @@ const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
 
 describe('RC3 workbench Session checkpoint restore', () => {
+  it('rejects nonportable deliverables with the source session and event before saving anything', async () => {
+    const sourceId = 'source-session'
+    const path = `sessions/checkpoints/${sourceId}/session.v4.jsonl`
+    const header = { type: 'session', id: sourceId, version: SESSION_FORMAT_VERSION, createdAt: 1, isSeeded: false, cwd: 'C:/workbench/project' }
+    const event = { seq: 0, type: 'deliverables/presented', data: { files: [{ path: 'C:/outside/report.csv' }] } }
+    const content = new TextEncoder().encode(`${JSON.stringify(header)}\n${JSON.stringify(event)}\n`)
+    const input = { targetRoot: join(tmpdir(), 'unused-target'), sourceCatalog: {}, sessionIds: { [sourceId]: 'recipient-session' }, entries: [{ sourceSessionId: sourceId, path, content }] }
+    await expect(verifyWorkbenchSessionCheckpoints(input)).rejects.toThrow(/source-session.*session\.v4\.jsonl.*事件 0 \(deliverables\/presented\)/u)
+  })
+
   it('creates a recipient-local persisted session with remapped identity and cwd', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dshbay-session-checkpoint-')); roots.push(root)
     const sourceRoot = join(root, 'source'), targetRoot = join(root, 'target')
