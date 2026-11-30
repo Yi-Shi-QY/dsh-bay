@@ -47,6 +47,11 @@ describe('Start entry in a bound Area', () => {
     await waitFor(() => expect(view.queryByTestId('workbench.conversation.start')).not.toBeNull())
     expect(view.getByRole('tab', { name: '切换到对话' })).toBeTruthy()
     expect(selectSession).not.toHaveBeenCalled()
+
+    const detach = view.getByRole('button', { name: '拆出 新建对话' })
+    expect(detach.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
+    fireEvent.click(detach)
+    await waitFor(() => expect(view.getAllByRole('tablist', { name: '区域内页' })).toHaveLength(2))
   })
 
   it('replaces the active tab in place and adds a separate tab from the Area plus button', async () => {

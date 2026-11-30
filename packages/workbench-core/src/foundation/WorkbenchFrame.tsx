@@ -33,7 +33,7 @@ import { createPortal } from 'react-dom'
 import {
   IconChevronLeftOutlineMedium, IconChevronRightOutlineMedium, IconCloseOutlineMedium,
   IconChevronDownOutlineMedium, IconChevronUpOutlineMedium, IconCheckOutlineMedium,
-  IconCompareSplitOutlineMedium, IconCopyOutlineMedium, IconDatabaseOutlineMedium,
+  IconCopyOutlineMedium, IconDatabaseOutlineMedium, IconDownloadOutlineMedium,
   IconEditOutlineMedium,
   IconEllipsisOutlineMedium, IconFlatListOutlineMedium, IconFolderOpenOutlineMedium, IconListPenOutlineMedium,
   IconLinkOutlineMedium, IconPlusOutlineMedium, IconSearchOutlineMedium, IconSettingsOutlineMedium,
@@ -169,6 +169,7 @@ import {
 } from './split-resize-metrics.ts'
 import css from './WorkbenchFrame.module.css'
 import { WorkbenchBrowserAction } from './WorkbenchBrowserAction.tsx'
+import { DetachPageIcon, ImportWorkbenchIcon, ProjectOverviewIcon, ReturnToDesktopIcon } from './WorkbenchActionIcons.tsx'
 import { createPendingSessionTab, editorsAvailableForWorkbenchContext, prepareFloatingTabForArea, selectableWorkbenchEditors } from './editor-selection.ts'
 import type { WorkbenchRuntimeMetricsSinkV1 } from './workbench-runtime-metrics.ts'
 import { WorkbenchBrowserControlPage } from './WorkbenchBrowserControlPage.tsx'
@@ -736,16 +737,6 @@ function WorkbenchLayoutLockIcon({ locked }: { locked: boolean }) {
         ? <path d="M6.5 8.5V6a3.5 3.5 0 0 1 7 0v2.5" />
         : <path d="M6.5 8.5V6a3.5 3.5 0 0 1 6.5-1.9" />}
       <path d="M10 12v2.5" />
-    </svg>
-  )
-}
-
-/** A compact return-to-desktop glyph for the browser Workbench view. */
-function ReturnToDesktopIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-      <rect x="8" y="3.5" width="8.5" height="10" rx="1.5" />
-      <path d="M3.5 10h8m-4-3.5L4 10l3.5 3.5" />
     </svg>
   )
 }
@@ -3399,7 +3390,7 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
                             {desktopControls ? <button type="button" role="menuitem" disabled={browserOwned} onClick={() => {
                               setWorkbenchMenuOpenId(undefined); setWorkbenchMenuPosition(undefined)
                               desktopControls.openSettings({ section: 'sharing', workbenchId: row.workbenchId, shareMode: 'export' })
-                            }}><IconCopyOutlineMedium size={16} /><span>{t('shell.shareWorkbench')}</span></button> : null}
+                            }}><IconDownloadOutlineMedium size={16} /><span>{t('home.exportWorkbench')}</span></button> : null}
                             {props.toolGateway === undefined ? null : <button type="button" role="menuitem" disabled={browserOwned} onClick={() => {
                               toolGatewayReturnFocusRef.current = workbenchMenuAnchorRef.current ?? null
                               setWorkbenchMenuOpenId(undefined); setWorkbenchMenuPosition(undefined)
@@ -6402,7 +6393,7 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
                 <WorkbenchAreaTabLabel tab={tab} fallback={summary.title} fontSize={tabFontSize} />
               </button>
               </WorkbenchTabTooltip>
-              <button type="button" className={css.areaTabDetach} aria-label={t('page.detachTab', { name: summary.title })} title={t('page.detachArea')} onClick={(event) => { event.stopPropagation(); commit({ type: 'move-tab', tabId: tab.id, targetGroupId: group.id, edge: 'right', ids: { groupId: nextId('group'), splitId: nextId('split') } }) }}><IconCompareSplitOutlineMedium size={14} /></button>
+              <button type="button" className={css.areaTabDetach} aria-label={t('page.detachTab', { name: summary.title })} title={t('page.detachArea')} onClick={(event) => { event.stopPropagation(); commit({ type: 'move-tab', tabId: tab.id, targetGroupId: group.id, edge: 'right', ids: { groupId: nextId('group'), splitId: nextId('split') } }) }}><DetachPageIcon /></button>
               {interactionPolicy.showTabCloseButtons !== false ? <button type="button" className={css.areaTabClose} aria-label={t('page.closeTab', { name: summary.title })} title={t('page.closeTab', { name: summary.title })} onClick={(event) => { event.stopPropagation(); commit({ type: 'close-tab', tabId: tab.id }) }}><IconCloseOutlineMedium size={14} /></button> : null}
             </div>
           })}
@@ -6466,7 +6457,7 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
               onSelect={editor => editorMenuMode === 'replace' ? replaceEditor(editor) : addEditor(editor)} />
           </WorkbenchFloatingMenu>
         ) : null}
-        {project ? <button className={css.areaTabOverviewTrigger} type="button" title={projectOverviewLabel} aria-label={projectOverviewLabel} aria-pressed={active === undefined || projectOverviewOpen} data-active={active === undefined || projectOverviewOpen || undefined} onClick={() => setProjectOverviewOpen(value => !value)}><IconFolderOpenOutlineMedium size={14} /><span className={css.areaTabOverviewLabel}>{t('project.overview')}</span></button> : null}
+        {project ? <button className={css.areaTabOverviewTrigger} type="button" title={projectOverviewLabel} aria-label={projectOverviewLabel} aria-pressed={active === undefined || projectOverviewOpen} data-active={active === undefined || projectOverviewOpen || undefined} onClick={() => setProjectOverviewOpen(value => !value)}><ProjectOverviewIcon size={14} /><span className={css.areaTabOverviewLabel}>{t('project.overview')}</span></button> : null}
         {areaProjects !== undefined ? <AreaProjectButton relativePath={areaProjects[group.id]?.relativePath} onClick={() => editAreaProject?.(group.id)} /> : null}
         {activePendingSession ? (
           <PendingSessionBindingPicker
@@ -8650,19 +8641,19 @@ export function WorkbenchSettingsSection({
                     <div className={css.settingsTransferHeading}><div><span>{t('layout.workbenchFiles')}</span><strong>{t('layout.saveAndDistribute')}</strong></div><small>{t('layout.layoutPageStateAndCompatibilityAreIndependent')}</small></div>
                     <div className={css.settingsTransferGrid}>
                       {workbenchPackage === undefined ? null : <article className={css.settingsTransferCard}>
-                        <div className={css.settingsTransferIcon} aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v11m0 0-4-4m4 4 4-4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" /></svg></div>
-                        <div><strong>{t('shell.shareWorkbench')}</strong><span>{t('layout.exportAPackageWithoutIncludingTheCurrent')}</span>{packageRuntimeStatus === undefined ? null : <small>{packageRuntimeStatus.available ? `${packageRuntimeStatus.label} 已连接` : '当前 Runtime 只保证布局包'}</small>}</div>
+                        <div className={css.settingsTransferIcon} aria-hidden="true"><IconDownloadOutlineMedium size={16} /></div>
+                        <div><strong>{t('home.exportWorkbench')}</strong><span>{t('layout.exportAPackageWithoutIncludingTheCurrent')}</span>{packageRuntimeStatus === undefined ? null : <small>{packageRuntimeStatus.available ? `${packageRuntimeStatus.label} 已连接` : '当前 Runtime 只保证布局包'}</small>}</div>
                         <button type="button" data-action="primary" disabled={packageBusy} onClick={() => {
                           if (selectedWorkbenchId !== undefined) openExportPackageDialog(selectedWorkbenchId)
                         }}>{packageBusy ? '处理中…' : selectedRecord?.packageOrigin === undefined ? '导出工作台包' : '再次分发工作台'}</button>
                       </article>}
                       <article className={css.settingsTransferCard}>
-                        <div className={css.settingsTransferIcon} aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M6 19h12" /></svg></div>
+                        <div className={css.settingsTransferIcon} aria-hidden="true"><IconDownloadOutlineMedium size={16} /></div>
                         <div><strong>{t('layout.originalConfiguration')}</strong><span>{t('layout.keepInternalFieldsForTroubleshootingAndRecovery')}</span></div>
                         <button type="button" onClick={() => { if (selectedWorkbenchId !== undefined) exportWorkbench(selectedWorkbenchId) }}>{t('layout.exportOriginalConfiguration')}</button>
                       </article>
                       {workbenchPackage === undefined ? null : <article className={css.settingsTransferCard}>
-                        <div className={css.settingsTransferIcon} aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20V9m0 0-4 4m4-4 4 4M5 6V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2" /></svg></div>
+                        <div className={css.settingsTransferIcon} aria-hidden="true"><ImportWorkbenchIcon /></div>
                         <div><strong>{t('transfer.importAnotherWorkbench')}</strong><span>{t('layout.theImportAppearsAsInactiveWithoutInterrupting')}</span></div>
                         <button type="button" disabled={packageBusy} onClick={openPackagePicker}>{packageBusy ? '处理中…' : t('layout.chooseWorkbenchPackage')}</button>
                       </article>}

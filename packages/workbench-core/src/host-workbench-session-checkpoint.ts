@@ -53,7 +53,7 @@ function inheritedEventCount(events: readonly SessionEvent[], seeded: boolean): 
 }
 
 function sourceCatalogValue(input: WorkbenchSessionCheckpointRestoreInput, sourceId: string): WorkbenchSessionEntryV1 | undefined {
-  return input.sourceCatalog[sourceId]
+  return input.sourceCatalog[sourceId] ?? Object.values(input.sourceCatalog).find(entry => (entry.sessionId ?? entry.sessionKey) === sourceId)
 }
 
 type CheckpointAttachment = { kind: 'image'; ref: ImageAttachmentRef } | { kind: 'file'; ref: FileAttachmentRef }
@@ -97,7 +97,7 @@ function checkpointRelativePath(value: string): string | undefined {
 
 async function* oneChunk(content: Uint8Array): AsyncIterable<Uint8Array> { yield content }
 
-async function restoreCheckpointAttachments(input: WorkbenchSessionCheckpointRestoreInput, logs: ReadonlyMap<string, { events: readonly SessionEvent[] }>, attachments: AttachmentStore | undefined, signal?: AbortSignal): Promise<void> {
+async function restoreCheckpointAttachments(input: WorkbenchSessionCheckpointRestoreInput, logs: ReadonlyMap<string, { events: readonly SessionEvent[] }>, attachments: AttachmentStore | undefined, signal: AbortSignal | undefined, dryRun: boolean): Promise<void> {
   const refs = new Map<string, CheckpointAttachment>()
   for (const parsed of logs.values()) for (const event of parsed.events) collectAttachmentRefs(event, refs)
   const payload = new Map<string, Uint8Array>()
@@ -116,9 +116,11 @@ async function restoreCheckpointAttachments(input: WorkbenchSessionCheckpointRes
     if (kind === 'image') {
       const image = ref as ImageAttachmentRef
       await attachments.validateImage({ data: content, mediaType: image.mediaType, ...(image.name === undefined ? {} : { name: image.name }) })
+      if (dryRun) continue
       const restored = await attachments.saveImage({ data: content, mediaType: image.mediaType, ...(image.name === undefined ? {} : { name: image.name }) })
       if (String(restored.attachmentId) !== String(image.attachmentId) || restored.bytes !== image.bytes || restored.width !== image.width || restored.height !== image.height || restored.mediaType !== image.mediaType) throw new Error(`Session checkpoint image attachment changed during restore: ${expectedPath}`)
     } else {
+      if (dryRun) continue
       const file = ref as FileAttachmentRef
       const restored = await attachments.saveFileStream({ data: oneChunk(content), name: file.name })
       if (String(restored.attachmentId) !== String(file.attachmentId) || restored.bytes !== file.bytes || restored.name !== file.name) throw new Error(`Session checkpoint file attachment changed during restore: ${expectedPath}`)
@@ -126,49 +128,65 @@ async function restoreCheckpointAttachments(input: WorkbenchSessionCheckpointRes
   }
 }
 
+async function prepareCheckpointRestore(input: WorkbenchSessionCheckpointRestoreInput, attachments: AttachmentStore | undefined, signal: AbortSignal | undefined, dryRun: boolean) {
+  const logs = new Map<string, { header: SessionHeader; events: SessionEvent[]; path: string }>()
+  for (const entry of input.entries) {
+    signal?.throwIfAborted()
+    if (!checkpointLogPath(entry.path)) continue
+    const sourceId = checkpointSessionId(entry.path)
+    if (!sourceId) continue
+    let parsed: ReturnType<typeof decodeJsonl>
+    try { parsed = decodeJsonl(entry.content) }
+    catch (error) { throw new Error(`${sourceId} (${entry.path}): ${error instanceof Error ? error.message : String(error)}`, { cause: error }) }
+    const prior = logs.get(sourceId)
+    if (prior) {
+      if (JSON.stringify(prior.header) !== JSON.stringify(parsed.header) || JSON.stringify(prior.events) !== JSON.stringify(parsed.events)) throw new Error(`duplicate Session checkpoint differs: ${sourceId}`)
+      continue
+    }
+    logs.set(sourceId, { ...parsed, path: entry.path })
+  }
+  if (logs.size === 0) {
+    if (input.entries.length > 0 && dryRun) throw new Error('会话存档没有可恢复的会话日志。')
+    return []
+  }
+  for (const sourceId of logs.keys()) if (!input.sessionIds[sourceId]) throw new Error(`Session checkpoint mapping is missing: ${sourceId}`)
+  const ordered = [...logs.entries()].sort(([left], [right]) => left.localeCompare(right, 'en'))
+  const prepared = ordered.map(([sourceId, parsed]) => {
+    signal?.throwIfAborted()
+    try {
+      const source = sourceCatalogValue(input, sourceId)
+      const sourceCwd = parsed.header.cwd
+      const targetCwd = source?.relativePath === undefined ? input.targetRoot : path.resolve(input.targetRoot, source.relativePath)
+      const context = { sourceRoot: sourceCwd ?? targetCwd, targetRoot: targetCwd, sessionIds: input.sessionIds, ...(sourceCwd === undefined ? {} : { sourceCwd }) }
+      const header = materializeCreateHeader({
+        ...parsed.header,
+        id: SessionId(input.sessionIds[sourceId]!),
+        ...(sourceCwd === undefined ? {} : { cwd: targetCwd }),
+        ...(parsed.header.parentSession === undefined ? {} : { parentSession: SessionId(input.sessionIds[parsed.header.parentSession] ?? parsed.header.parentSession) }),
+      })
+      const events = parsed.events.map(event => {
+        try { return remapNativeEvent(event, context) }
+        catch (error) { throw new Error(`事件 ${event.seq} (${event.type}): ${error instanceof Error ? error.message : String(error)}`, { cause: error }) }
+      })
+      assertContiguous(SessionId(sourceId), events, 0)
+      validateStoredEvents(header, events)
+      return { header, events, inherited: inheritedEventCount(events, header.isSeeded) }
+    } catch (error) { throw new Error(`${sourceId} (${parsed.path}): ${error instanceof Error ? error.message : String(error)}`, { cause: error }) }
+  })
+  await restoreCheckpointAttachments(input, logs, attachments, signal, dryRun)
+  return prepared
+}
+
+export async function verifyWorkbenchSessionCheckpoints(input: WorkbenchSessionCheckpointRestoreInput, attachments?: AttachmentStore, signal?: AbortSignal): Promise<number> {
+  return (await prepareCheckpointRestore(input, attachments, signal, true)).length
+}
+
 /** Restore RC3 JSONL checkpoints as inactive, recipient-local Sessions. */
 export function createRc3WorkbenchSessionCheckpointRestorer(persistence: SessionPersistence, attachments?: AttachmentStore): WorkbenchSessionCheckpointRestorer {
   return {
     async restore(input, signal) {
-      const logs = new Map<string, { header: SessionHeader; events: SessionEvent[] }>()
-      for (const entry of input.entries) {
+      for (const { header, events, inherited } of await prepareCheckpointRestore(input, attachments, signal, false)) {
         signal?.throwIfAborted()
-        if (!checkpointLogPath(entry.path)) continue
-        const sourceId = checkpointSessionId(entry.path)
-        if (!sourceId) continue
-        const parsed = decodeJsonl(entry.content)
-        const prior = logs.get(sourceId)
-        if (prior) {
-          if (JSON.stringify(prior.header) !== JSON.stringify(parsed.header) || JSON.stringify(prior.events) !== JSON.stringify(parsed.events)) throw new Error(`duplicate Session checkpoint differs: ${sourceId}`)
-          continue
-        }
-        logs.set(sourceId, parsed)
-      }
-      if (logs.size === 0) return
-      for (const sourceId of logs.keys()) if (!input.sessionIds[sourceId]) throw new Error(`Session checkpoint mapping is missing: ${sourceId}`)
-      await restoreCheckpointAttachments(input, logs, attachments, signal)
-      const ordered = [...logs.entries()].sort(([left], [right]) => left.localeCompare(right, 'en'))
-      for (const [sourceId, parsed] of ordered) {
-        signal?.throwIfAborted()
-        const source = sourceCatalogValue(input, sourceId)
-        const sourceCwd = parsed.header.cwd
-        const targetCwd = source?.relativePath === undefined ? input.targetRoot : path.resolve(input.targetRoot, source.relativePath)
-        const context = {
-          sourceRoot: sourceCwd ?? targetCwd,
-          targetRoot: targetCwd,
-          sessionIds: input.sessionIds,
-          ...(sourceCwd === undefined ? {} : { sourceCwd }),
-        }
-        const header = materializeCreateHeader({
-          ...parsed.header,
-          id: SessionId(input.sessionIds[sourceId]!),
-          ...(sourceCwd === undefined ? {} : { cwd: targetCwd }),
-          ...(parsed.header.parentSession === undefined ? {} : { parentSession: SessionId(input.sessionIds[parsed.header.parentSession] ?? parsed.header.parentSession) }),
-        })
-        const events = parsed.events.map(event => remapNativeEvent(event, context))
-        assertContiguous(header.id, events, 0)
-        validateStoredEvents(header, events)
-        const inherited = inheritedEventCount(events, header.isSeeded)
         const handle = await persistence.create(header, { inheritedEventCount: inherited as never })
         try {
           for (let offset = 0; offset < events.length; offset += 256) {

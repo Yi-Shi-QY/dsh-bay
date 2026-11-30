@@ -1,6 +1,6 @@
 import { useWorkbenchLocale } from './workbench-locale.ts'
 import { useState } from 'react'
-import { IconBrowseOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { OpenInBrowserIcon, ReturnToDesktopIcon } from './WorkbenchActionIcons.tsx'
 import type { WorkbenchWindowSnapshotV1 } from '../client/workbench-window-controller.ts'
 import { isElectronCarrier } from '../client/browser-window-controller.ts'
 import { projectWorkbenchBrowserLifecycleV1 } from '../client/workbench-browser-lifecycle.ts'
@@ -91,5 +91,5 @@ export function WorkbenchBrowserAction({
     title={label}
     disabled={isBusy || (lifecycle.canReclaim && onReclaim === undefined)}
     onClick={handleClick}
-  ><IconBrowseOutlineMedium size={16} />{showLabel ? <span>{browserViewReady ? t('browserControl.reclaim') : lifecycle.phase === 'reclaiming' ? t('browserControl.reclaiming') : t('home.openInBrowser')}</span> : null}</button>
+  >{lifecycle.canReclaim ? <ReturnToDesktopIcon /> : <OpenInBrowserIcon />}{showLabel ? <span>{browserViewReady ? t('browserControl.reclaim') : lifecycle.phase === 'reclaiming' ? t('browserControl.reclaiming') : t('browserControl.open')}</span> : null}</button>
 }

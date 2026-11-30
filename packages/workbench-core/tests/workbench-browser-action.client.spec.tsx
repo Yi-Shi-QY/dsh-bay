@@ -78,6 +78,25 @@ it('shows a per-workbench reclaim action when its browser view is ready', async 
   expect(onTransition.mock.calls.map(call => call[1])).toEqual(['reclaiming', 'idle'])
 })
 
+it('shows different glyphs for opening and reclaiming and keeps the reclaim glyph while busy', () => {
+  const { props, view } = mount({ showLabel: true, onReclaim: vi.fn(async () => {}) })
+  const action = view.getByRole('menuitem')
+  expect(action.textContent).toBe('在浏览器中打开')
+  const openGlyph = action.querySelector('svg')?.innerHTML
+  expect(openGlyph).toBeTruthy()
+
+  const request = { workbenchId: 'one', status: 'ready', windowId: '00000000-0000-4000-8000-000000000001' } as const
+  view.rerender(<WorkbenchBrowserAction {...props} windowSnapshot={{ supported: true, windows: [], request }} />)
+  const reclaimGlyph = action.querySelector('svg')?.innerHTML
+  expect(reclaimGlyph).toBeTruthy()
+  expect(reclaimGlyph).not.toBe(openGlyph)
+  expect(action.textContent).toBe('收回到 DSH 客户端')
+
+  view.rerender(<WorkbenchBrowserAction {...props} windowSnapshot={{ supported: true, windows: [], request: { ...request, status: 'reclaiming' } }} />)
+  expect(action.querySelector('svg')?.innerHTML).toBe(reclaimGlyph)
+  expect(action.textContent).toBe('正在收回')
+})
+
 it('offers reclaim after the Host reports a lost browser heartbeat', async () => {
   const reclaim = vi.fn(async () => {})
   const { view } = mount({

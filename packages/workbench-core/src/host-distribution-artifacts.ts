@@ -110,7 +110,7 @@ export async function inspectDistributionArtifact(bytes: Uint8Array, peerAvailab
     exportPolicy: d.exportPolicy, runtimeFiles: [...d.runtimeFiles], requires: [...d.requires], host: d.runtimeKind!=='client-only' && (!!manifest.main || !!manifest.exports?.['.']),
     ...(d.registryUrl ? { registryUrl: d.registryUrl } : {}) } }
 }
-export async function prepareDistributionArtifact(root: string, peerAvailable: (name: string, range: string) => boolean, options: { allowForbiddenIdentity?: boolean } = {}): Promise<{ bytes: Uint8Array; dependency: WorkbenchPackageDependencyV4 }> {
+export async function prepareDistributionArtifact(root: string, peerAvailable: (name: string, range: string) => boolean, options: { allowForbiddenIdentity?: boolean } = {}): Promise<{ bytes: Uint8Array; dependency: WorkbenchPackageDependencyV4; files: ReadonlyMap<string, Buffer> }> {
   const manifest = inspectDistributionManifest(JSON.parse(await readFile(join(root, 'package.json'), 'utf8')))
   const paths = manifest.dsh.workbench.distribution!.runtimeFiles
   const before = await readRuntimeFiles(root, paths)
@@ -119,7 +119,7 @@ export async function prepareDistributionArtifact(root: string, peerAvailable: (
   const bytes = new Uint8Array(Buffer.concat(chunks))
   const checked = await inspectDistributionArtifact(bytes, peerAvailable, options)
   if (runtimeDigest(before) !== checked.dependency.digest || runtimeDigest(await readRuntimeFiles(root, paths)) !== checked.dependency.digest) throw new Error('扩展文件在准备过程中发生变化，请重试。')
-  return { bytes, dependency: checked.dependency }
+  return { bytes, dependency: checked.dependency, files: checked.files }
 }
 export async function atomicDistributionJson(path: string, value: unknown): Promise<void> {
   await mkdir(dirname(path), { recursive: true })

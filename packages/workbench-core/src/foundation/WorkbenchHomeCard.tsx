@@ -1,6 +1,6 @@
 import { useWorkbenchLocale, workbenchIntlLocale } from './workbench-locale.ts'
 import { useState, type ReactNode } from 'react'
-import { Button, Menu, IconEllipsisOutlineMedium, IconShareOutlineMedium, IconArchiveOutlineMedium, IconPinOutlineMedium, IconChevronRightOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Menu, IconEllipsisOutlineMedium, IconDownloadOutlineMedium, IconArchiveOutlineMedium, IconUnarchiveOutlineMedium, IconPinOutlineMedium, IconChevronRightOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkbenchDirectorySnapshot } from './frame-settings-adapter.ts'
 import { areasOf, type WorkbenchDocumentV3 } from './document-v3.ts'
 import type { WorkbenchEditorCatalogRow } from './catalog.ts'
@@ -32,10 +32,10 @@ export function WorkbenchHomeCard({ row, document, editors, opened, writable, bu
           items={[
             { id: 'manage', label: t('home.manageWorkbench') },
             ...(!archived ? [
-              { id: 'export', label: t('home.exportWorkbench'), icon: <IconShareOutlineMedium size={16} />, disabled: busy || !writable },
+              { id: 'export', label: t('home.exportWorkbench'), icon: <IconDownloadOutlineMedium size={16} />, disabled: busy || !writable },
               { type: 'separator' as const, id: 'lifecycle' },
               { id: 'archive', label: t('home.archiveWorkbench'), icon: <IconArchiveOutlineMedium size={16} />, disabled: busy || !writable },
-            ] : [{ id: 'restore', label: t('home.restoreWorkbench'), disabled: busy || !writable }]),
+            ] : [{ id: 'restore', label: t('home.restoreWorkbench'), icon: <IconUnarchiveOutlineMedium size={16} />, disabled: busy || !writable }]),
           ]}
           onSelect={id => { setMenuOpen(false); if (id === 'manage') onManage(); else if (id === 'export') onExport(); else if (id === 'archive') onArchive(); else if (id === 'restore') onRestore() }} />
       </div>
@@ -51,7 +51,7 @@ export function WorkbenchHomeCard({ row, document, editors, opened, writable, bu
       <span className={css.origin}>{origin}</span>
       <div className={css.cardActions}>
         <Button size="sm" onClick={onManage}>{t('action.manage')}</Button>
-        <Button size="sm" variant="outline" disabled={busy || !writable} onClick={archived ? onRestore : onOpen}>{archived ? t('home.restore') : opened ? t('home.returnToWorkbench') : t('home.openWorkbench')}<IconChevronRightOutlineMedium size={14} /></Button>
+        <Button size="sm" variant="outline" disabled={busy || !writable} onClick={archived ? onRestore : onOpen}>{archived ? t('home.restore') : opened ? t('home.returnToWorkbench') : t('home.openWorkbench')}{archived ? <IconUnarchiveOutlineMedium size={14} /> : <IconChevronRightOutlineMedium size={14} />}</Button>
       </div>
     </footer>
     {!writable ? <p className={css.cardNotice}>{t('home.takeBackControlFromTheBrowserOn')}</p> : null}

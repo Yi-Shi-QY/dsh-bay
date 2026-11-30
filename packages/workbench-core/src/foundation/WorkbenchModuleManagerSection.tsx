@@ -1,7 +1,8 @@
 import { useWorkbenchLocale } from './workbench-locale.ts'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type ReactNode } from 'react'
 import { IconDownloadOutlineMedium, IconRefreshOutlineMedium, IconFolderOpenOutlineMedium, IconCordisPluginOutlineMedium,
-  IconNewChatOutlineMedium, IconBranchOutlineMedium, IconCheckOutlineMedium, IconShareOutlineMedium, IconChevronDownOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+  IconNewChatOutlineMedium, IconBranchOutlineMedium, IconCheckOutlineMedium, IconChevronDownOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ImportWorkbenchIcon } from './WorkbenchActionIcons.tsx'
 import type { WorkbenchModuleManagerSnapshotV1, WorkbenchModuleManagerV1 } from '../module-manager.ts'
 import { WORKBENCH_TEAM_TRUST_ROOT_V1 } from '../signed-catalog.ts'
 import { WORKBENCH_CORE_VERSION, WORKBENCH_DSH_GENERATION } from '../release-compatibility.ts'
@@ -193,7 +194,7 @@ export function WorkbenchModuleManagerSection({ moduleManager, workbenchDirector
     {!viewVisible ? <div className={css.empty} role="tabpanel"><h3>{t('modules.noExtensionsInThisView')}</h3><p>{view === 'installable' ? '当前没有可安装的功能扩展；官方内置能力已随 Core 提供。' : 'Profile 和受信目录中没有符合此视图的模块。'}</p></div> : view === 'trust' ? <section className={css.trustPanel} role="tabpanel">
       <h3>{t('modules.sourcesAndTrust')}</h3><p>{t('modules.builtInModulesShipWithATrusted')}</p>
       <dl><div><dt>{t('modules.catalogStatus')}</dt><dd>{snapshot.catalogId === undefined ? '尚未导入' : '已验证并保存'}</dd></div><div><dt>Catalog ID</dt><dd><code>{snapshot.catalogId ?? '—'}</code></dd></div><div><dt>{t('modules.publisherKeyId')}</dt><dd>{WORKBENCH_TEAM_TRUST_ROOT_V1.keyId}</dd></div><div><dt>{t('modules.dshGeneration')}</dt><dd>{suite?.signedCatalog?.dshGeneration ?? WORKBENCH_DSH_GENERATION}</dd></div><div><dt>{t('modules.revocationStatus')}</dt><dd>{suite?.signedCatalog?.revoked ? '已撤销' : suite === undefined ? '未知' : '未撤销'}</dd></div></dl>
-      <div className={css.trustActions}><button className={css.command} type="button" disabled={busy || moduleManager === undefined} onClick={() => fileInput.current?.click()}><IconFolderOpenOutlineMedium />{t('modules.reimportSignedCatalog')}</button>{onShare === undefined ? null : <button className={css.command} type="button" disabled={busy} onClick={() => onShare('import')}><IconShareOutlineMedium />{t('modules.importOfflinePackage')}</button>}</div>
+      <div className={css.trustActions}><button className={css.command} type="button" disabled={busy || moduleManager === undefined} onClick={() => fileInput.current?.click()}><IconFolderOpenOutlineMedium />{t('modules.reimportSignedCatalog')}</button>{onShare === undefined ? null : <button className={css.command} type="button" disabled={busy} onClick={() => onShare('import')}><ImportWorkbenchIcon />{t('modules.importOfflinePackage')}</button>}</div>
       {moduleManager?.installDirectSource === undefined || snapshot.host?.directSourceAvailable !== true || extensionCatalogEntries.length === 0 ? null : <details className={css.directSource}><summary>{t('modules.advancedInstallAnExtensionFromNpmOr')}</summary><p className={css.subtle}>{t('modules.forExtensionsOnlyChooseASourceExplicitly')}</p><label>{t('modules.sourceType')}<select value={directKind} onChange={event => setDirectKind(event.target.value as 'npm' | 'git')}><option value="npm">npm</option><option value="git">Git（HTTPS）</option></select></label>{directKind === 'npm' ? <label>{t('modules.packageName')}<input value={directPackage} onChange={event => setDirectPackage(event.target.value)} placeholder="@scope/package" /></label> : <><label>{t('modules.repositoryUrl')}<input value={directPackage} onChange={event => setDirectPackage(event.target.value)} placeholder="https://github.com/example/module.git" /></label><label>{t('modules.branchTagOrCommit')}<input value={directRef} onChange={event => setDirectRef(event.target.value)} placeholder="v1.2.3 或 commit" /></label></>}<button type="button" className={css.command + ' ' + css.primary} disabled={busy || directPackage.trim() === '' || (directKind === 'git' && directRef.trim() === '')} onClick={() => { void run(async () => { const source: WorkbenchModuleSourceRequestV1 = directKind === 'npm' ? { kind: 'npm', packageName: directPackage.trim() } : { kind: 'git', repository: directPackage.trim(), ref: directRef.trim() }; await moduleManager.installDirectSource!(source); setMessage({ text: '直接来源已暂存，请重启 DSH 完成验证。' }) }) }}>{t('modules.verifyAndInstallFromSource')}</button></details>}
     </section> : view === 'catalog' && coreNativeReady && inventory?.profilePresence !== 'present' ? <section className={css.moduleList} role="tabpanel" aria-label={t('modules.builtInWorkbenchCapabilities')}>
       <h3>{t('modules.builtIntoWorkbenchCore')}</h3>
@@ -206,7 +207,7 @@ export function WorkbenchModuleManagerSection({ moduleManager, workbenchDirector
       </article>
     </section> : identity === undefined && otherInventory.length === 0 && extensionCatalogEntries.length === 0 ? <div className={css.empty}>
       <span className={css.emptyIcon}><IconCordisPluginOutlineMedium size={28} /></span><h3>{t('modules.noTeamPageModulesYet')}</h3><p>{t('modules.noTeamCatalogImportedYet')}</p>
-      {onShare === undefined ? null : <button className={css.command} type="button" onClick={() => onShare('import')}><IconShareOutlineMedium />{t('modules.importOfflineWorkbenchPackage')}</button>}
+      {onShare === undefined ? null : <button className={css.command} type="button" onClick={() => onShare('import')}><ImportWorkbenchIcon />{t('modules.importOfflineWorkbenchPackage')}</button>}
     </div> : identity === undefined ? <section className={css.moduleList} role="tabpanel" aria-label={t('modules.otherProfileExtensions')}>
       <h3>{t('modules.extensionModules')}</h3>
       <p className={css.subtle}>{t('modules.theHostReportsModulesFromTheProfile')}</p>
@@ -297,7 +298,7 @@ export function WorkbenchModuleManagerSection({ moduleManager, workbenchDirector
       </article>)}</div>
       {pages.length === 0 ? <p className={css.empty}>{t('modules.pagePreviewUnavailable')}</p> : null}
        {onShare === undefined ? null : <footer className={css.sectionFooter}><span className={css.subtle}>{t('modules.appliesToAllWorkbenchesAndOnlyAffects')}</span>
-        <button className={css.command} type="button" disabled={busy} onClick={() => onShare('export')}><IconShareOutlineMedium />{t('modules.shareWorkbenchLayout')}</button></footer>}
+        <button className={css.command} type="button" disabled={busy} onClick={() => onShare('export')}><IconDownloadOutlineMedium />{t('modules.exportWorkbenchLayout')}</button></footer>}
     </>}
   </section>
 }

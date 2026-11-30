@@ -1,7 +1,8 @@
 import type { WorkbenchMessageKey } from './workbench-messages.ts'
 import { useWorkbenchLocale, type WorkbenchTranslate } from './workbench-locale.ts'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { IconAgentPresetOutlineMedium, IconArchiveOutlineMedium, IconCheckOutlineMedium, IconDownloadOutlineMedium, IconFolderOpenOutlineMedium, IconRefreshOutlineMedium, IconShareOutlineMedium, IconWarningOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconAgentPresetOutlineMedium, IconArchiveOutlineMedium, IconCheckOutlineMedium, IconDownloadOutlineMedium, IconFolderOpenOutlineMedium, IconRefreshOutlineMedium, IconWarningOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { ImportWorkbenchIcon } from './WorkbenchActionIcons.tsx'
 import type { SettingsPageProps } from './WorkbenchSettingsPages.tsx'
 import { DESKTOP_SETTINGS_CONTEXT, settingsTargetWritable } from './settings-context.ts'
 import { createWorkbenchBundleClient } from '../client/workbench-bundle.ts'
@@ -296,10 +297,10 @@ export function WorkbenchSharingPage(props: SettingsPageProps) {
   })
 
   return <section className={css.page} aria-label={t('transfer.workbenchExportAndImport')}>
-    <header className={css.header}><span className={css.headerIcon} aria-hidden="true"><IconShareOutlineMedium size={23} /></span><div><h2>{t('transfer.exportAndImportWorkbenches')}</h2><p>{t('transfer.useADshbayZipPackageImportingCreates')}</p></div></header>
+    <header className={css.header}><span className={css.headerIcon} aria-hidden="true"><IconArchiveOutlineMedium size={23} /></span><div><h2>{t('transfer.exportAndImportWorkbenches')}</h2><p>{t('transfer.useADshbayZipPackageImportingCreates')}</p></div></header>
     <nav className={css.tabs} aria-label={t('transfer.workbenchPackageActions')}>
       <button type="button" aria-pressed={mode === 'export'} onClick={() => { setMode('export'); setError(undefined) }}><IconDownloadOutlineMedium size={16} />{t('home.exportWorkbench')}</button>
-      <button type="button" aria-pressed={mode === 'import'} onClick={() => { setMode('import'); setError(undefined) }}><IconFolderOpenOutlineMedium size={16} />{t('settings.importWorkbench')}</button>
+      <button type="button" aria-pressed={mode === 'import'} onClick={() => { setMode('import'); setError(undefined) }}><ImportWorkbenchIcon />{t('settings.importWorkbench')}</button>
       <button type="button" aria-pressed={mode === 'sync'} onClick={() => { setMode('sync'); setError(undefined) }} disabled={browser}><IconRefreshOutlineMedium size={16} />{t('transfer.syncSettings')}</button>
     </nav>
 
@@ -307,7 +308,7 @@ export function WorkbenchSharingPage(props: SettingsPageProps) {
       <section className={css.formPanel}><div className={css.formIntro}><h3>{t('home.exportWorkbench')}</h3><p>{t('transfer.packageAWorkbenchToContinueUsingIt')}</p></div>
         <label className={css.field}>{t('transfer.sourceWorkbench')}<select value={workbenchId} disabled={browser || busy} onChange={event => { setWorkbenchId(event.target.value); setExported(undefined) }}><option value="" disabled>{t('home.selectAWorkbench')}</option>{Object.values(props.value?.workbenches ?? {}).map(row => <option key={row.workbenchId} value={row.workbenchId}>{row.name}</option>)}</select></label>
         <div className={css.choices} role="radiogroup" aria-label={t('transfer.exportType')}>
-          <button type="button" role="radio" className={css.choice} aria-checked={kind === 'template'} onClick={() => { setKind('template'); setExported(undefined) }}><span className={css.choiceIcon}><IconShareOutlineMedium size={21} /></span><span className={css.choiceCopy}><strong>{t('transfer.templatePackage')}</strong><small>{t('transfer.shareTheLayoutAndExtensionPagesSo')}</small></span><span className={css.choiceCheck}>{kind === 'template' ? <IconCheckOutlineMedium size={12} /> : null}</span></button>
+          <button type="button" role="radio" className={css.choice} aria-checked={kind === 'template'} onClick={() => { setKind('template'); setExported(undefined) }}><span className={css.choiceIcon}><IconArchiveOutlineMedium size={21} /></span><span className={css.choiceCopy}><strong>{t('transfer.templatePackage')}</strong><small>{t('transfer.shareTheLayoutAndExtensionPagesSo')}</small></span><span className={css.choiceCheck}>{kind === 'template' ? <IconCheckOutlineMedium size={12} /> : null}</span></button>
           <button type="button" role="radio" className={css.choice} aria-checked={kind === 'complete'} onClick={() => { setKind('complete'); setExported(undefined) }}><span className={css.choiceIcon}><IconArchiveOutlineMedium size={21} /></span><span className={css.choiceCopy}><strong>{t('transfer.fullPackage')}</strong><small>{t('transfer.includeProjectFilesAndConversationHistoryFor')}</small></span><span className={css.choiceCheck}>{kind === 'complete' ? <IconCheckOutlineMedium size={12} /> : null}</span></button>
         </div>
         <ul className={css.contents} aria-label={t('transfer.packageContents')}>
@@ -339,7 +340,7 @@ export function WorkbenchSharingPage(props: SettingsPageProps) {
 
     {mode === 'import' ? <div className={css.workspace}>
       <section className={css.formPanel}><div className={css.formIntro}><h3>{t('settings.importWorkbench')}</h3><p>{t('transfer.chooseADshbayZipPackageAfterValidation')}</p></div>
-        <label className={css.upload} data-disabled={busy || browser}><IconFolderOpenOutlineMedium size={28} /><strong>{file?.name ?? t('share.chooseBayZip')}</strong><span>{busy && !inspection ? t('share.verifying') : t('share.verifyBeforeImport')}</span><small>{t('transfer.legacyLayoutPackagesAndConversationArchivesAre')}</small><input type="file" accept=".dshbay.zip" disabled={busy || browser} onChange={event => { const candidate = event.target.files?.[0]; event.target.value = ''; if (candidate) inspectFile(candidate) }} /></label>
+        <label className={css.upload} data-disabled={busy || browser}><ImportWorkbenchIcon size={28} /><strong>{file?.name ?? t('share.chooseBayZip')}</strong><span>{busy && !inspection ? t('share.verifying') : t('share.verifyBeforeImport')}</span><small>{t('transfer.legacyLayoutPackagesAndConversationArchivesAre')}</small><input type="file" accept=".dshbay.zip" disabled={busy || browser} onChange={event => { const candidate = event.target.files?.[0]; event.target.value = ''; if (candidate) inspectFile(candidate) }} /></label>
         {browser ? <p className={css.hint}>{t('transfer.theBrowserCannotChooseALocalFolder')}</p> : null}
         {inspection ? <div className={css.importDetails}>
           <h4>{inspection.filename.replace(/\.dshbay\.zip$/iu, '')} · {t(`share.bundle.${inspection.manifest.kind}`)}</h4>
@@ -351,7 +352,7 @@ export function WorkbenchSharingPage(props: SettingsPageProps) {
           </dl>
           {inspection.manifest.externalDependencies && inspection.manifest.externalDependencies.length > 0 ? <ul className={css.dependencyList}>{inspection.manifest.externalDependencies.map(dependency => <li key={dependency.id}><IconWarningOutlineMedium size={14} /><span>{dependency.id}{dependency.version ? ` ${dependency.version}` : ''}：{dependency.reason}</span></li>)}</ul> : null}
         </div> : null}
-        {inspection && !browser ? <><label className={css.field}>{t('transfer.newWorkbenchFolderName2')}<input value={folderName} disabled={busy} onChange={event => setFolderName(event.target.value)} /></label><div className={css.destination}><IconFolderOpenOutlineMedium size={17} /><div><strong>{t('transfer.saveTo')}</strong><p>{parentPath || t('share.noParentFolder')}</p><button type="button" className={css.secondaryButton} disabled={busy || !props.workbenchDirectory?.pickParentDirectory} onClick={chooseParent}>{t('transfer.chooseParentFolder')}</button></div></div><div className={css.actionBar}><button type="button" className={css.primaryButton} disabled={busy || !parentPath || !folderName.trim() || result !== undefined} onClick={importBundle}><IconArchiveOutlineMedium size={16} />{progress?.operation === 'import' ? t('share.importing') : t('share.importAsNew')}</button><span>{t('transfer.theActiveWorkbenchWillNotChange')}</span></div></> : null}
+        {inspection && !browser ? <><label className={css.field}>{t('transfer.newWorkbenchFolderName2')}<input value={folderName} disabled={busy} onChange={event => setFolderName(event.target.value)} /></label><div className={css.destination}><IconFolderOpenOutlineMedium size={17} /><div><strong>{t('transfer.saveTo')}</strong><p>{parentPath || t('share.noParentFolder')}</p><button type="button" className={css.secondaryButton} disabled={busy || !props.workbenchDirectory?.pickParentDirectory} onClick={chooseParent}>{t('transfer.chooseParentFolder')}</button></div></div><div className={css.actionBar}><button type="button" className={css.primaryButton} disabled={busy || !parentPath || !folderName.trim() || result !== undefined} onClick={importBundle}><ImportWorkbenchIcon />{progress?.operation === 'import' ? t('share.importing') : t('share.importAsNew')}</button><span>{t('transfer.theActiveWorkbenchWillNotChange')}</span></div></> : null}
         {progress?.operation === 'import' ? <JobProgressView stages={IMPORT_STAGES} progress={progress.value} title={t('transfer.importingWorkbench')} /> : null}
         {result ? <div className={css.notice} role="status"><strong><IconCheckOutlineMedium size={14} /> {t('transfer.newWorkbenchCreated')}{result.name}</strong><p className={css.filePath}>{parentPath && folderName ? `${parentPath.replace(/[\\/]+$/u, '')}${parentPath.includes('\\') ? '\\' : '/'}${folderName.trim()}` : ''}</p><p>{t('transfer.openTheNewWorkbenchFromTheList')}</p></div> : null}
       </section>
