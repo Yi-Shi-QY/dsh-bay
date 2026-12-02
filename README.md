@@ -51,19 +51,19 @@ DSH 提供了强大的插件、工具和 Agent 能力，但开发工具、运行
 
 ## 当前边界
 
-Core 包 `dsh-bay@0.1.2` 声明兼容 DSH `>=0.2.2-rc.3 <0.2.3`，本次在 `0.2.2-rc.3` 上验证。湾运行在 DSH 提供的 Host、Agent、工具和插件管理能力之上，不替代 DSH 本身。
+当前适配候选包 `dsh-bay@0.1.3-dsh-alpha.3.1` 仅支持 DSH `0.2.3-alpha.3`。DSH `0.2.2` 用户请继续使用对应的湾版本，并在旧环境中打开旧代 `.dshbay.zip`。详见 [0.2.3-alpha.3 适配记录](docs/DSH-0.2.3-ALPHA.3.zh-CN.md)。
 
 v0.1 不承诺兼容所有 DSH 版本、第三方插件、跨代数据迁移、公开互联网协作或所有模型服务。局域网分享仅用于受控环境。完整包可能包含项目文件、附件和可恢复的对话历史，分享前请检查内容，不要分发凭据或未经授权的数据。
 
 ## 开始试用
 
-要求：Node.js `>=24.9.0`、pnpm `11.28.5` 和兼容的 DSH Host。在仓库根目录执行：
+构建要求为 Node.js `^24.22.3 || >=26.13.1`、pnpm `11.28.5`。在仓库根目录执行：
 
     pnpm install --frozen-lockfile --ignore-scripts
     pnpm verify
     pnpm pack:core
 
-默认生成 `releases/0.1.2/dsh-bay-0.1.2.tgz`。请在隔离的 DSH 配置中，通过原生插件管理器安装 `.tgz`，再按[用户指南](docs/USER-GUIDE.zh-CN.md)开始试用。这些命令只构建本地包，不会发布。
+默认生成 `releases/0.1.3-dsh-alpha.3.1/dsh-bay-0.1.3-dsh-alpha.3.1.tgz`。在隔离的 DSH `0.2.3-alpha.3` 配置中，通过原生插件管理器安装 `.tgz`，再按[用户指南](docs/USER-GUIDE.zh-CN.md)开始试用。
 
 如果你只想先了解产品，可以从[项目手册](docs/PROJECT-HANDBOOK.zh-CN.md)开始；如果要开发扩展，请阅读 [Creator Skill](packages/workbench-core/presets/workbench-creator/skills/workbench-extension-development/SKILL.md)。
 

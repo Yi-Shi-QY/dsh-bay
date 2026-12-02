@@ -107,6 +107,7 @@ describe('background AI preferences in interaction settings', () => {
     expect((f.view.getByLabelText('背景生成思考强度') as HTMLSelectElement).disabled).toBe(true)
     fireEvent.click(f.view.getByRole('button', { name: '保存背景 AI 设置' }))
     await waitFor(() => expect(f.source.getSnapshot().value?.backgroundAi?.selection).toEqual({ provider: 'p', model: 'plain' }))
+    await waitFor(() => expect(f.view.getByText('已保存，下次生成生效。')).toBeTruthy())
     fireEvent.change(f.view.getByLabelText('背景生成模型供应商'), { target: { value: '' } })
     fireEvent.click(f.view.getByRole('button', { name: '保存背景 AI 设置' }))
     await waitFor(() => expect(f.source.getSnapshot().value?.backgroundAi?.selection).toBeUndefined())

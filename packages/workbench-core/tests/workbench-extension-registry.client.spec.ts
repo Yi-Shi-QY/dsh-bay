@@ -5,6 +5,39 @@ import type { WorkbenchEditorCatalog, WorkbenchEditorCatalogRow } from '../src/f
 import { WorkbenchExtensionInventoryReadError } from '../src/workbench-extension-access.ts'
 
 describe('Workbench extension registry', () => {
+  it('defers background inventory reads during browser handoff and starts once it is ready', async () => {
+    let onCatalogChange: (() => void) | undefined
+    let onConnectionReset: (() => void) | undefined
+    const readDshInventory = vi.fn(async () => ({ plugins: [], bundles: [] }))
+    const registry = createWorkbenchExtensionRegistryV1({
+      catalog: {
+        getSnapshot: () => [],
+        subscribe(listener) { onCatalogChange = listener; return () => {} },
+      },
+      settings: { getSnapshot: () => ({ value: undefined }), subscribe: () => () => {} },
+      coreEditorIds: [], coreVersion: '1.0.0', dshGeneration: '0.2.3-alpha.3',
+      deferInventory: true,
+      readDshInventory,
+      subscribeConnectionReset(listener) { onConnectionReset = listener; return () => {} },
+    })
+
+    onCatalogChange?.()
+    onConnectionReset?.()
+    expect(readDshInventory).not.toHaveBeenCalled()
+    expect(registry.getSnapshot().status).toBe('unavailable')
+
+    const updated = new Promise<void>(resolve => registry.subscribe(resolve))
+    registry.startInventory()
+    registry.startInventory()
+    await updated
+    expect(readDshInventory).toHaveBeenCalledTimes(1)
+    expect(registry.getSnapshot().status).toBe('ready')
+
+    onConnectionReset?.()
+    expect(readDshInventory).toHaveBeenCalledTimes(2)
+    registry.dispose()
+  })
+
   it('does not let an older concurrent inventory refresh overwrite the newest result', async () => {
     const page: WorkbenchEditorCatalogRow = {
       id: 'test.pet', label: 'Pet', scope: 'root', pluginId: 'pet-entry',

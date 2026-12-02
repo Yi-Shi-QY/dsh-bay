@@ -12,6 +12,7 @@ export interface WorkbenchExtensionRegistryV1 {
   readonly catalog: WorkbenchEditorCatalog
   getSnapshot(): WorkbenchExtensionAccessSnapshotV1
   subscribe(listener: () => void): () => void
+  startInventory(): void
   refresh(): Promise<void>
   dispose(): void
 }
@@ -23,6 +24,7 @@ export function createWorkbenchExtensionRegistryV1(options: {
   readonly coreEditorIds: readonly string[]
   readonly coreVersion: string
   readonly dshGeneration: string
+  readonly deferInventory?: boolean
   readonly readDshInventory?: () => Promise<WorkbenchDshExtensionInventoryV1>
   readonly subscribeDshChanges?: (listener: () => void) => () => void
   readonly subscribeConnectionReset?: (listener: () => void) => () => void
@@ -32,6 +34,7 @@ export function createWorkbenchExtensionRegistryV1(options: {
   let visibleEditors: readonly WorkbenchEditorCatalogRow[] = []
   let accessSnapshot: WorkbenchExtensionAccessSnapshotV1 = { status: 'unavailable', extensions: [] }
   let disposed = false
+  let inventoryStarted = false
   let refreshGeneration = 0
   let latestRefresh: Promise<void> | undefined
   const listeners = new Set<() => void>()
@@ -62,6 +65,11 @@ export function createWorkbenchExtensionRegistryV1(options: {
     },
     getSnapshot: () => accessSnapshot,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+    startInventory() {
+      if (inventoryStarted || disposed) return
+      inventoryStarted = true
+      refreshInBackground()
+    },
     refresh() {
       const work = refreshInventory()
       latestRefresh = work
@@ -116,14 +124,15 @@ export function createWorkbenchExtensionRegistryV1(options: {
       recompute(true)
   }
 
+  const refreshInBackground = () => { if (inventoryStarted) void registry.refresh() }
   const onCatalogChange = () => {
     recompute(true)
-    void registry.refresh()
+    refreshInBackground()
   }
   const offCatalog = options.catalog.subscribe(onCatalogChange)
   const offSettings = options.settings.subscribe(() => recompute(true))
-  const offDsh = options.subscribeDshChanges?.(() => { void registry.refresh() })
-  const offConnectionReset = options.subscribeConnectionReset?.(() => { void registry.refresh() })
-  void registry.refresh()
+  const offDsh = options.subscribeDshChanges?.(refreshInBackground)
+  const offConnectionReset = options.subscribeConnectionReset?.(refreshInBackground)
+  if (!options.deferInventory) registry.startInventory()
   return registry
 }

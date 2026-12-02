@@ -89,6 +89,7 @@ export function editorPresentationFor(
     case 'workbench.terminal':
       return { icon: 'terminal', category: '官方内置', categoryOrder: 30 }
     case 'workbench.browser':
+    case 'workbench.browser.standalone':
       return { icon: 'browser', category: '官方内置', categoryOrder: 30 }
     case 'workbench.document-preview':
       return { icon: 'file-preview', category: '官方内置', categoryOrder: 30 }
@@ -99,6 +100,7 @@ export function editorPresentationFor(
     case 'workbench.schedule-task':
       return { icon: 'schedule', category: '官方内置', categoryOrder: 30 }
     case 'workbench.guide':
+    case 'workbench.help':
       return { icon: 'guide', category: '官方内置', categoryOrder: 30 }
     case 'workbench.subagent-chat':
       return { icon: 'subagent', category: '官方内置', categoryOrder: 30 }

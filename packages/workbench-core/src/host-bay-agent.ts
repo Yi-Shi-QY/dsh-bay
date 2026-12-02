@@ -248,7 +248,7 @@ export class BayAgentHost {
         known: inventory !== undefined && inventory.some(row => row.id === mode.id && row.broken === undefined),
         compaction: has('@deepseek-ai/dsh-compaction-basic'),
         toolResultPruner: has('@deepseek-ai/dsh-compaction-tool-result-pruner'),
-        ptc: has('@deepseek-ai/dsh-tool-executor-ptc'),
+        ptc: has('@deepseek-ai/dsh-tool-registry-ptc'),
         subagents: has('@deepseek-ai/dsh-tool-subagent') || has('@deepseek-ai/dsh-tool-subagent-control'),
       }
     })

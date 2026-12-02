@@ -1,7 +1,6 @@
 import { WorkbenchProjectOverview } from './WorkbenchProjectOverview.tsx'
 import { WorkbenchBrowserFolderButton } from './WorkbenchBrowserFolderButton.tsx'
 import { connectSharedFloatingWorkspace } from '../client/shared-floating-workspace.ts'
-import { WorkbenchImportDirectoryRequests } from './WorkbenchCompletePackagePanel.tsx'
 import { WorkbenchCollaborationApprovals, WorkbenchShareGrantControls } from './WorkbenchSharePermissions.tsx'
 import { workbenchAccess } from '../client/workbench-access.ts'
 import { RetainedEditorTarget, useFloatingWorkspace, FloatingWorkspaceUnread } from './FloatingWorkspaceContext.tsx'
@@ -365,8 +364,8 @@ export function WorkbenchFloatingMenu({
 }: {
   kind: 'editor' | 'area' | 'binding'
   ownerId: string
-  anchorRef: RefObject<HTMLElement>
-  surfaceRef: RefObject<HTMLDivElement>
+  anchorRef: RefObject<HTMLElement | null>
+  surfaceRef: RefObject<HTMLDivElement | null>
   side: FloatingMenuSide
   align?: 'start' | 'end'
   className: string | undefined
@@ -455,7 +454,7 @@ export function WorkbenchFloatingMenu({
 function WorkbenchFloatingInfo({
   anchorRef, id, ownerId, side, open, icon, iconSvg, title, detail, tabs, onExpand, onActivate, onPointerEnter, onPointerLeave,
 }: {
-  anchorRef: RefObject<HTMLElement>
+  anchorRef: RefObject<HTMLElement | null>
   id: string
   ownerId: string
   side: FloatingMenuSide
@@ -1042,7 +1041,7 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
         .flatMap(owners) ?? []),
     ])
   }, [bayAgentSnapshot, workbenchDirectory, workbenchDirectorySnapshot])
-  const selectionTraceRef = useRef<WorkbenchSelectionTrace>()
+  const selectionTraceRef = useRef<WorkbenchSelectionTrace>(undefined)
   const subscribeWorkbenchWindows = useCallback(
     (listener: () => void) => windowController.subscribe(listener), [windowController],
   )
@@ -1148,7 +1147,7 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
   const placementRepositoryRef = useRef<{
     workbenchId: string
     repository: WorkbenchRepository
-  }>()
+  }>(undefined)
   if (placementRepositoryRef.current?.workbenchId !== placementWorkbenchId) {
     placementRepositoryRef.current = {
       workbenchId: placementWorkbenchId,
@@ -1200,10 +1199,10 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
   const [workbenchRenaming, setWorkbenchRenaming] = useState(false)
   const createWorkbenchButtonRef = useRef<HTMLButtonElement>(null)
   const workbenchMenuRef = useRef<HTMLDivElement>(null)
-  const workbenchMenuAnchorRef = useRef<HTMLButtonElement>()
+  const workbenchMenuAnchorRef = useRef<HTMLButtonElement>(undefined)
   const toolGatewayReturnFocusRef = useRef<HTMLElement | null>(null)
   const suppressWorkbenchClickRef = useRef(false)
-  const templateReturnFocusRef = useRef<HTMLElement>()
+  const templateReturnFocusRef = useRef<HTMLElement>(undefined)
   const templateNameId = useId()
   const [conflict, setConflict] = useState<ConflictState>()
   const [stateDiagnostic, setStateDiagnostic] = useState<string>()
@@ -1242,28 +1241,28 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
   const accountRef = useRef(account)
   const collapseScopeRef = useRef(`${account}|${placementWorkbenchId}`)
   const pendingRef = useRef(pending)
-  const saveTimerRef = useRef<number>()
-  const saveInFlightRef = useRef<Promise<void>>()
+  const saveTimerRef = useRef<number>(undefined)
+  const saveInFlightRef = useRef<Promise<void>>(undefined)
   const savePausedRef = useRef(false)
-  const saveRetryTimerRef = useRef<number>()
+  const saveRetryTimerRef = useRef<number>(undefined)
   const saveRetryAttemptRef = useRef(0)
-  const flushInFlightRef = useRef<Promise<boolean>>()
+  const flushInFlightRef = useRef<Promise<boolean>>(undefined)
   const lastSavedRef = useRef(layout)
   // Fence only revisions committed by this mounted Frame. The Settings scope
   // may hydrate its real value after first exposing a default snapshot with
   // the same revision, and that same-revision hydration must remain visible.
-  const lastSavedRevisionRef = useRef<number>()
-  const sharedLayoutAppliedRef = useRef<string>()
+  const lastSavedRevisionRef = useRef<number>(undefined)
+  const sharedLayoutAppliedRef = useRef<string>(undefined)
   const sharedLayoutFlightRef = useRef(false)
-  const sharedLayoutRatioSplitRef = useRef<string>()
-  const publishedFocusRef = useRef<string>()
+  const sharedLayoutRatioSplitRef = useRef<string>(undefined)
+  const publishedFocusRef = useRef<string>(undefined)
   const conflictRef = useRef(conflict)
   const invalidLayoutRef = useRef(invalidLayout)
   const deferredOpenRef = useRef<{
     account: WorkspaceAccountKey
     target: SessionBindingV1
     disposition: 'reuse' | 'new' | 'duplicate'
-  }>()
+  }>(undefined)
   const navigationReservationsRef = useRef(new Map<string, {
     holder: { workbenchId: string; repository: WorkbenchRepository }
     claim: ReturnType<WorkbenchRepository['claimArea']>
@@ -1473,7 +1472,7 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
     return () => { window.removeEventListener('resize', onResize) }
   }, [])
 
-  const originalDocumentTitleRef = useRef<string>()
+  const originalDocumentTitleRef = useRef<string>(undefined)
   useEffect(() => {
     if (isBrowserSurface !== true) return
     originalDocumentTitleRef.current = document.title
@@ -3042,7 +3041,6 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
         })}
       </aside> : null}
       <main className={css.workspaceShell} data-workbench-workspace data-workbench-browser-view={isBrowserSurface || undefined}>
-        {isBrowserSurface !== true && workbenchDirectory.pickParentDirectory ? <WorkbenchImportDirectoryRequests pickParentDirectory={workbenchDirectory.pickParentDirectory} /> : null}
         {selectedWorkbenchId && !activeBrowserOwned ? <WorkbenchCollaborationApprovals workbenchId={selectedWorkbenchId} /> : null}
 
         {isBrowserSurface === true ? (
@@ -3531,7 +3529,7 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
           data-workbench-scale-mode={collaborationSnapshot?.sharedCanvas.viewport.scaleMode}
           data-layout-locked={layoutLocked ? 'true' : undefined}
           data-session-accent-frames={props.showSessionAccentFrames === false ? 'hidden' : undefined}
-          {...(frameTransition !== undefined || browserOpening || (browserActionPhase !== undefined && browserActionPhase !== 'reclaiming') ? { inert: '' } : {})}
+          {...(frameTransition !== undefined || browserOpening || (browserActionPhase !== undefined && browserActionPhase !== 'reclaiming') ? { inert: true } : {})}
         >
           {props.floatingRuntime && selectedWorkbenchId ? <WorkbenchFloatingWorkspace
             runtime={props.floatingRuntime} workbenchId={selectedWorkbenchId} canvasRef={resizeCanvasRef}
@@ -3864,7 +3862,7 @@ interface LayoutViewProps {
   layoutLocked: boolean
   layoutActionsEnabled: boolean
   resizeEnabled: boolean
-  resizeCanvasRef: RefObject<HTMLDivElement>
+  resizeCanvasRef: RefObject<HTMLDivElement | null>
   toggleAreaCollapsed: (groupId: string) => void
   summary?: boolean
   collapseEdgeOverride?: CollapseEdge
@@ -4015,8 +4013,8 @@ function splitTrackStyle(axis: SplitNode['axis'], tracks: string): CSSProperties
 }
 
 interface SplitResizeControllerOptions {
-  root: RefObject<HTMLDivElement>
-  canvas: RefObject<HTMLDivElement>
+  root: RefObject<HTMLDivElement | null>
+  canvas: RefObject<HTMLDivElement | null>
   splitId: string
   axis: SplitNode['axis']
   persistedRatio: number
@@ -4138,8 +4136,8 @@ function preserveSplitRatios(
 function useSplitResizeController(options: SplitResizeControllerOptions) {
   const optionsRef = useRef(options)
   optionsRef.current = options
-  const metaRef = useRef<SplitResizePointerMetaV1>()
-  const controllerRef = useRef<SplitResizeControllerV1>()
+  const metaRef = useRef<SplitResizePointerMetaV1>(undefined)
+  const controllerRef = useRef<SplitResizeControllerV1>(undefined)
   if (controllerRef.current === undefined) {
     controllerRef.current = new SplitResizeControllerV1({
       readGeometry: () => {
@@ -4756,7 +4754,7 @@ function SeparatorMenu({
   menuRef, split, document, x, y, targetGroupId, targetAvailable, columnEdge, rowEdge,
   layoutLocked, requestPlacement, commit, close,
 }: {
-  menuRef: RefObject<HTMLDivElement>
+  menuRef: RefObject<HTMLDivElement | null>
   split: SplitNode
   document: WorkbenchLayoutDocument
   x: number
@@ -5501,12 +5499,12 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
   const areaTabStripRef = useRef<HTMLDivElement>(null)
   const tabOverviewTriggerRef = useRef<HTMLButtonElement>(null)
   const tabOverviewSurfaceRef = useRef<HTMLDivElement>(null)
-  const collapsePreviewTimerRef = useRef<ReturnType<typeof globalThis.setTimeout>>()
-  const collapsePreviewHideTimerRef = useRef<ReturnType<typeof globalThis.setTimeout>>()
+  const collapsePreviewTimerRef = useRef<ReturnType<typeof globalThis.setTimeout>>(undefined)
+  const collapsePreviewHideTimerRef = useRef<ReturnType<typeof globalThis.setTimeout>>(undefined)
   const areaMenuTriggerRef = useRef<HTMLButtonElement>(null)
   const editorMenuSurfaceRef = useRef<HTMLDivElement>(null)
   const areaMenuSurfaceRef = useRef<HTMLDivElement>(null)
-  const gestureCleanupRef = useRef<(() => void)>()
+  const gestureCleanupRef = useRef<(() => void)>(undefined)
   const suppressAreaMenuClickRef = useRef(false)
   const [menu, setMenu] = useState<'editor' | 'area'>()
   const [editorMenuMode, setEditorMenuMode] = useState<'replace' | 'add'>('replace')
@@ -5928,7 +5926,7 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
       ...(active.sessionId === undefined ? {} : { sessionId: active.sessionId }),
       bindingGeneration: active.bindingGeneration ?? 0,
     }, [active?.bindingGeneration, active?.editorId, active?.editorScope, active?.id, active?.sessionId, group.id])
-  const areaContentCommandStateRef = useRef<AreaContentCommandStateV1>()
+  const areaContentCommandStateRef = useRef<AreaContentCommandStateV1>(undefined)
   const areaContentCommandHandlers: AreaContentCommandHandlersV1 = {
     commit,
     openBindingPicker: () => { setBindingOpen(true) },
@@ -6777,8 +6775,8 @@ function WorkbenchAreaTabLabel({ tab, fallback, fontSize }: { tab: TabDocument; 
 function AreaMenu({
   anchorRef, surfaceRef, side, align, active, activeTask, canCloseArea, group, sibling, document, commit, close, requestSplit, splitActive, openRelated, openOfficial, addPage, showPages, editProject, toggleCollapse, canCollapse, collapseLabel,
 }: {
-  anchorRef: RefObject<HTMLElement>
-  surfaceRef: RefObject<HTMLDivElement>
+  anchorRef: RefObject<HTMLElement | null>
+  surfaceRef: RefObject<HTMLDivElement | null>
   side: FloatingMenuSide
   align: 'start' | 'end'
   active: TabDocument | undefined
@@ -7708,7 +7706,7 @@ export function WorkbenchSettingsSection({
   const [packageImportConfirmed, setPackageImportConfirmed] = useState(false)
   const [packageRestartPrompt, setPackageRestartPrompt] = useState<{ transactionId: string; reason: string }>()
   const [packageResumeTransactionId, setPackageResumeTransactionId] = useState<string>()
-  const packageResumeAttemptedRef = useRef<string>()
+  const packageResumeAttemptedRef = useRef<string>(undefined)
   const [externalBindingDialog, setExternalBindingDialog] = useState<{
     workbenchId: string
     inputs: WorkbenchRuntimeReadinessSnapshotV1['requiredInputs']
@@ -7725,8 +7723,8 @@ export function WorkbenchSettingsSection({
   const [exportDialogMessage, setExportDialogMessage] = useState<string>()
   const packageFileInputRef = useRef<HTMLInputElement>(null)
   const workbenchCardRefs = useRef(new Map<string, HTMLElement>())
-  const returnFocusWorkbenchId = useRef<string>()
-  const pendingImportedWorkbenchId = useRef<string>()
+  const returnFocusWorkbenchId = useRef<string>(undefined)
+  const pendingImportedWorkbenchId = useRef<string>(undefined)
   const [packageRuntimeStatus, setPackageRuntimeStatus] = useState<WorkbenchDistributionRuntimeStatusV1 | undefined>(
     () => workbenchPackage?.runtimeStatus?.(),
   )

@@ -15,10 +15,10 @@ describe('official DSH Area editor identities', () => {
 
   it('keeps the native capability editors in the official builtin category', () => {
     expect(Object.values(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS)).toEqual([
-      'workbench.workspace-files', 'workbench.terminal', 'workbench.browser',
+      'workbench.workspace-files', 'workbench.terminal', 'workbench.browser', 'workbench.browser.standalone',
       'workbench.document-preview',
       'workbench.conversation.start', 'workbench.conversation', 'workbench.agent-trajectory',
-      'workbench.changes-review', 'workbench.plan', 'workbench.schedule-task', 'workbench.guide', 'workbench.subagent-chat',
+      'workbench.changes-review', 'workbench.plan', 'workbench.schedule-task', 'workbench.guide', 'workbench.help', 'workbench.subagent-chat',
     ])
     expect(editorPresentationFor('workbench.workspace-files', 'session')).toMatchObject({ category: '官方内置', categoryOrder: 30 })
     expect(editorPresentationFor('workbench.terminal', 'session')).toMatchObject({ category: '官方内置', categoryOrder: 30 })

@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { isIP } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ConnectionRpcHandlerResult, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
+import type { WebEntryUrl, WebServer } from '@deepseek-ai/dsh-host-webserver'
 import { workbenchWindowEndpointForRpc } from './workbench-window-rpc.ts'
 import { createWorkbenchShareSessionManager } from './host-workbench-share-session.ts'
 import { createWorkbenchShareGateway, type WorkbenchShareGatewayV1 } from './host-workbench-share-gateway.ts'
@@ -543,34 +544,19 @@ export function createHostBrowserWindowController(options: HostBrowserWindowCont
   }
 }
 
-interface BrowserWindowHostContext {
+export interface BrowserWindowHostContext {
   get<T = unknown>(name: string, strict?: boolean): T | undefined
   effect?(handler: () => (() => void) | void, key?: string): unknown
+  emit?(server: BrowserWindowWebServer, event: 'webserver/entry-url', base: string, entries: WebEntryUrl[]): void
 }
 
-interface BrowserWindowWebServer {
-  getOrigin(): string
-  protocol?: 'http:' | 'https:'
-  renderIndex?(html: string, peer?: HostConnectionHandle['browserPeer']): string
-  register?: (route: {
-    kind: 'exact'
-    path: string
-    handler(request: IncomingMessage, response: ServerResponse): Promise<void>
-  }) => () => void
-}
+type BrowserWindowPeer = HostConnectionHandle['browserPeer']
+
+type BrowserWindowWebServer = Pick<WebServer, 'getOrigin'> & Partial<Pick<WebServer, 'register' | 'renderIndex'>>
 interface BrowserWindowSettings {
   describe(): readonly { ns: string; value?: { workbenches?: Record<string, { archivedAt?: number }> } }[]
 }
-interface BrowserWindowConnection extends Pick<HostConnectionHandle, 'rpc' | 'authenticatedUrl'> {
-  readonly browserPeer?: HostConnectionHandle['browserPeer']
-  authorizeIndex?: (request: { method: string; headers: IncomingMessage['headers']; url: string }, response: ServerResponse) => boolean
-  fetch: { register(route: {
-    path: string
-    methods: readonly ['POST']
-    requestBody: 'buffered'
-    fetch(request: Request): Promise<Response>
-  }): () => Promise<void> }
-}
+type BrowserWindowConnection = Pick<HostConnectionHandle, 'rpc' | 'fetch'>
 
 const require = createRequire(import.meta.url)
 
@@ -582,101 +568,41 @@ function frontendIndexPath(): string | undefined {
   }
 }
 
-interface CapturedResponse {
-  statusCode?: number
-  headers?: Record<string, string | string[]>
-  body?: string
-}
-
-interface WorkbenchDocumentAuth {
-  readonly authorized: boolean
-  readonly setCookie?: string | string[]
-  readonly cleanupUrl?: string
-}
-
-/**
- * Authenticate a dedicated Workbench document without sending the browser
- * through the normal `/` redirect. Connection's public auth contract only
- * accepts launch tokens on `/`, so capture that response and redirect back to
- * the exact Workbench path while preserving the one-time ticket.
- */
-function authorizeWorkbenchDocument(
-  connection: BrowserWindowConnection,
-  request: IncomingMessage,
-  response: ServerResponse,
-): WorkbenchDocumentAuth {
-  if (connection.authorizeIndex === undefined) return { authorized: false }
-  const requestUrl = new URL(request.url ?? '/workbench', 'http://dsh.invalid')
-  const token = requestUrl.searchParams.get('token')
-  const ticket = requestUrl.searchParams.get('workbench')
-  if (token !== null) {
-    if (ticket === null || !/^[A-Za-z0-9_-]{40,64}$/u.test(ticket)
-      || requestUrl.searchParams.getAll('token').length !== 1
-      || requestUrl.searchParams.getAll('workbench').length !== 1
-      || [...requestUrl.searchParams.keys()].some(key => key !== 'token' && key !== 'workbench')) {
-      response.writeHead(400, { 'cache-control': 'no-store' })
-      response.end()
-      return { authorized: false }
-    }
-    let captured: CapturedResponse = {}
-    const capture: ServerResponse = {
-      writeHead(statusCode: number, headers?: Record<string, string | string[]>) {
-        captured = headers === undefined ? { statusCode } : { statusCode, headers }
-        return capture
-      },
-      end(chunk?: unknown) {
-        captured.body = chunk === undefined ? '' : String(chunk)
-        return capture
-      },
-    } as unknown as ServerResponse
-    const authorized = connection.authorizeIndex({ method: request.method ?? 'GET', headers: request.headers, url: `/?token=${encodeURIComponent(token)}` }, capture)
-    if (authorized) return { authorized: true }
-    if (captured.statusCode === 303) {
-      // DSH's BrowserAuth intentionally redirects to `./` after minting its
-      // authority-bound cookie. A system browser opening a custom exact route
-      // can drop that cookie across our second redirect, leaving the clean
-      // Workbench document unauthorized. Keep the official cookie and finish
-      // the document response in one round trip instead. The page removes the
-      // launch token from its address bar before Workbench starts redeeming the
-      // one-time ticket.
-      const setCookie = captured.headers?.['set-cookie']
-      if (setCookie === undefined) {
-        response.writeHead(401, { 'cache-control': 'no-store' })
-        response.end()
-        return { authorized: false }
-      }
-      return {
-        authorized: true,
-        setCookie,
-        cleanupUrl: `/workbench?workbench=${encodeURIComponent(ticket)}`,
-      }
-    }
-    response.writeHead(captured.statusCode ?? 401, captured.headers ?? { 'cache-control': 'no-store' })
-    response.end(captured.body)
-    return { authorized: false }
+function workbenchUpstreamUrl(ctx: BrowserWindowHostContext, server: BrowserWindowWebServer, value: string): string {
+  const target = new URL(value)
+  const entries: WebEntryUrl[] = []
+  ctx.emit?.(server, 'webserver/entry-url', new URL('/', target).href, entries)
+  for (const entry of entries) {
+    let login: URL
+    try { login = new URL(entry.url) } catch { continue }
+    const token = login.searchParams.get('token')
+    if (login.origin !== target.origin || login.pathname !== '/' || login.username || login.password
+      || login.hash || login.searchParams.size !== 1 || !token) continue
+    target.searchParams.set('token', token)
+    return target.href
   }
-  return {
-    authorized: connection.authorizeIndex({ method: request.method ?? 'GET', headers: request.headers, url: request.url ?? '/workbench' }, response),
-  }
+  throw new Error('workbench-upstream-login-unavailable')
 }
 
 export function createWorkbenchDocumentHandler(
-  connection: BrowserWindowConnection,
   server: BrowserWindowWebServer,
   readIndex: () => Promise<string> = async () => {
     const indexPath = frontendIndexPath()
     if (indexPath === undefined) throw new Error('frontend-index-unavailable')
     return readFile(indexPath, 'utf8')
   },
-): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
-  return async (request, response) => {
+): (request: IncomingMessage, response: ServerResponse, peer?: BrowserWindowPeer) => Promise<void> {
+  return async (request, response, peer) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       response.writeHead(405, { 'cache-control': 'no-store' })
       response.end()
       return
     }
-    const auth = authorizeWorkbenchDocument(connection, request, response)
-    if (!auth.authorized) return
+    if (peer?.principal.kind !== 'owner' || peer.signal.aborted) {
+      response.writeHead(peer === undefined ? 401 : 403, { 'cache-control': 'no-store' })
+      response.end()
+      return
+    }
     if (server.renderIndex === undefined) {
       response.writeHead(503, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
       response.end('Workbench browser document is unavailable on this DSH host')
@@ -684,16 +610,14 @@ export function createWorkbenchDocumentHandler(
     }
     try {
       const source = await readIndex()
-      const rendered = server.renderIndex(source, connection.browserPeer)
-      const cleanup = auth.cleanupUrl === undefined ? ''
-        : `<script>history.replaceState(null,"",${JSON.stringify(auth.cleanupUrl)})<\/script>`
-      const html = `${rendered.replace(/<head(?=\s|>)[^>]*>/i, match => `${match}${cleanup}`)}`
+      if (peer.signal.aborted) throw new Error('workbench-document-peer-revoked')
+      const html = server.renderIndex(source, peer)
         .replace(/<html(?=\s|>)/i, '<html data-workbench-document="v1"')
         .replace(/<title>[\s\S]*?<\/title>/i, '<title>Workbench</title>')
       response.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
-        ...(auth.setCookie === undefined ? {} : { 'set-cookie': auth.setCookie }),
+
         'content-length': Buffer.byteLength(html).toString(),
       })
       response.end(request.method === 'HEAD' ? undefined : html)
@@ -803,7 +727,7 @@ export function installWorkbenchBrowserWindowController(ctx: BrowserWindowHostCo
   let ownerGateway: Promise<Awaited<ReturnType<typeof createWorkbenchOwnerGateway>>> | undefined
   const controller = createHostBrowserWindowController({
     origin: server.getOrigin(),
-    authenticatedUrl: url => connection.authenticatedUrl(url),
+    authenticatedUrl: url => workbenchUpstreamUrl(ctx, server, url),
     lookupWorkbench: workbenchId => access.lookup(workbenchId),
     access,
     openExternalBrowser,
@@ -1010,7 +934,8 @@ export function installWorkbenchBrowserWindowController(ctx: BrowserWindowHostCo
     ? server.register({
       kind: 'exact',
       path: '/workbench',
-      handler: createWorkbenchDocumentHandler(connection, server),
+      auth: 'required',
+      handler: createWorkbenchDocumentHandler(server),
     })
     : undefined
   // A DSH Desktop WebServer exact route and the shared `/api` interceptor are

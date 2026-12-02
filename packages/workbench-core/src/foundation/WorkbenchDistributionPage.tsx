@@ -73,8 +73,8 @@ export function WorkbenchDistributionPage(props:SettingsPageProps & {distributio
   const [kind,setKind]=useState<WorkbenchPackageModeV4>('layout-only')
   const [includeBackground, setIncludeBackground] = useState(false)
   const [parentPath, setParentPath] = useState(''), [folderName, setFolderName] = useState('')
-  const folderRequired = !!props.workbenchDirectory?.completeRequest
-  const handledSelection = useRef<number>(), importGeneration = useRef(0)
+  const folderRequired = props.workbenchDirectory?.supportsFullWorkbenchPackageImport === true
+  const handledSelection = useRef<number>(undefined), importGeneration = useRef(0)
   const [localId,setLocalId]=useState(props.openOptions?.workbenchId??props.value?.activeWorkbenchId??'')
   const id=props.selectedWorkbenchId??localId
   const setId=(next:string)=>{setLocalId(next);props.onWorkbenchChange?.(next)}

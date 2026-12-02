@@ -11,7 +11,7 @@ export function WorkbenchEmptyArea({ editors, onSelect, onBrowse, onManage, trig
   onSelect(editor: WorkbenchEditorCatalogRow): void
   onBrowse(anchor: HTMLButtonElement): void
   onManage?: (() => void) | undefined
-  triggerRef: RefObject<HTMLButtonElement>
+  triggerRef: RefObject<HTMLButtonElement | null>
   expanded: boolean
   context?: WorkbenchEditorAvailabilityContextV1
   onSetProject?: (() => void) | undefined

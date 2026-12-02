@@ -23,7 +23,7 @@ export function FloatingInstanceHost({ runtime }: { runtime: FloatingWorkspaceRu
   useSyncExternalStore(runtime.subscribeContent, runtime.getContentSnapshot, runtime.getContentSnapshot)
   if (runtime.instances.size === 0) return null
   return <><div ref={element => { runtime.parking = element ?? undefined }} aria-hidden="true" data-workbench-instance-parking
-    {...{ inert: '' }}
+    inert
     style={{ position: 'absolute', width: 0, height: 0, overflow: 'hidden', visibility: 'hidden', pointerEvents: 'none' }} />{[...runtime.instances.values()].map(row => row.element && row.render
     ? createPortal(row.render, row.element, floatingInstanceKey(row.workbenchId, row.tab.id)) : null)}</>
 }

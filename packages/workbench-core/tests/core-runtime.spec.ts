@@ -16,6 +16,7 @@ describe('Workbench Core standalone runtime', () => {
       'workbench.workspace-files',
       'workbench.terminal',
       'workbench.browser',
+      'workbench.browser.standalone',
       'workbench.document-preview',
       'workbench.conversation.start',
       'workbench.conversation',
@@ -24,6 +25,7 @@ describe('Workbench Core standalone runtime', () => {
       'workbench.plan',
       'workbench.schedule-task',
       'workbench.guide',
+      'workbench.help',
       'workbench.subagent-chat',
     ])
     expect(WORKBENCH_CORE_MANIFEST.provides.surfaces).toContain('workbench.official-surfaces')

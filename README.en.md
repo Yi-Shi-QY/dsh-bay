@@ -51,19 +51,19 @@ For example, start with a template for a recurring task, add the missing tools a
 
 ## Scope
 
-The `dsh-bay@0.1.2` Core package declares compatibility with DSH `>=0.2.2-rc.3 <0.2.3` and was tested on `0.2.2-rc.3`. Bay runs on DSH-provided Host, Agent, tool and plugin-management services.
+The `dsh-bay@0.1.3-dsh-alpha.3.1` candidate supports DSH `0.2.3-alpha.3` only. DSH `0.2.2` users should keep the corresponding Bay release and open their older `.dshbay.zip` bundles in that environment. See the [adaptation notes in Chinese](docs/DSH-0.2.3-ALPHA.3.zh-CN.md).
 
 Bay does not promise compatibility with every DSH version, third-party plugin, cross-generation migration, public internet collaboration or every model provider. LAN sharing is a controlled beta capability. Review a full package before sharing it: it can include project files, attachments and restorable conversation history. Share only data you are allowed to distribute, and never include credentials or grant Host control through a package.
 
 ## Try it locally
 
-Requirements: Node.js `>=24.9.0`, pnpm `11.28.5` and a compatible DSH Host. From the repository root:
+Build requirements are Node.js `^24.22.3 || >=26.13.1` and pnpm `11.28.5`. From the repository root:
 
     pnpm install --frozen-lockfile --ignore-scripts
     pnpm verify
     pnpm pack:core
 
-The Core artifact is written to `releases/0.1.2/dsh-bay-0.1.2.tgz`. Install the `.tgz` in an isolated DSH Profile through DSH's native Plugin Manager, then follow the [Chinese user guide](docs/USER-GUIDE.zh-CN.md) for the first workbench, template and sharing exercise. This builds a local package; it does not publish it.
+The Core artifact is written to `releases/0.1.3-dsh-alpha.3.1/dsh-bay-0.1.3-dsh-alpha.3.1.tgz`. Install the `.tgz` in an isolated DSH `0.2.3-alpha.3` profile through the native Plugin Manager, then follow the [Chinese user guide](docs/USER-GUIDE.zh-CN.md).
 
 If you are evaluating the product first, start with the [project handbook](docs/PROJECT-HANDBOOK.zh-CN.md). If you want to build extensions, read the [Creator Skill](packages/workbench-core/presets/workbench-creator/skills/workbench-extension-development/SKILL.md).
 

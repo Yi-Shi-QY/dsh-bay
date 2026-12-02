@@ -318,7 +318,7 @@ export function NativeSidebarAreaEditor({
     readonly entryKey: string
     readonly info: SidebarRightTabInfo
   }>()
-  const previewLifetime = useRef<AbortController>()
+  const previewLifetime = useRef<AbortController>(undefined)
   const closePreview = useCallback(() => {
     previewLifetime.current?.abort()
     previewLifetime.current = undefined
@@ -382,6 +382,7 @@ export function NativeSidebarAreaEditor({
             signal,
             navigation: { address, params: undefined, revision: 0 },
             actions: {
+              bindCommands: () => () => {},
               close: closePreview,
               openResource: (next: string, placement?: Record<string, unknown>) => openResourcePreview(next, placement),
               openTab: (nextKind: string, placement: unknown) => openNativeTab(nextKind, placement as Record<string, unknown> | undefined),
@@ -515,7 +516,12 @@ export function NativeSidebarAreaEditor({
         setAvailable(false)
         return
       }
-      lease = retainWorkbenchArea(sessions, { sessionId: sessionId as SessionId, areaId, claim })
+      lease = retainWorkbenchArea(sessions, {
+        sessionId: sessionId as SessionId,
+        areaId,
+        claim,
+        ...(kind === 'subagent-chat' ? { facets: { conversation: true } } : {}),
+      })
     } catch {
       setAvailable(false)
       return
@@ -526,6 +532,7 @@ export function NativeSidebarAreaEditor({
         sessionReference: reference,
         areaOccurrence: occurrence,
         scopeKey: `${areaId}:${nativeInstanceId}:${entryKey}`,
+        enableCompactionPreview: kind === 'subagent-chat',
       })
       setAvailable(renderer.hasEntry('sidebar.right.pane.tab', entryKey))
       setNative(renderer)
@@ -538,7 +545,7 @@ export function NativeSidebarAreaEditor({
       setNative(undefined)
       lease.release()
     }
-  }, [areaId, claim, ctx, entryKey, occurrence, nativeInstanceId, registrationRevision, resourceReady, sessionId])
+  }, [areaId, claim, ctx, entryKey, kind, occurrence, nativeInstanceId, registrationRevision, resourceReady, sessionId])
   useEffect(() => {
     if (!resourceReady || available !== true || kind !== 'terminal' || nativeContentId === undefined) return
     const releaseClose = registerWorkbenchNativeClose(nativeInstanceId, closeNativeTerminal)
@@ -594,6 +601,7 @@ export function NativeSidebarAreaEditor({
         fallback: <p role="status" style={{ margin: 0, padding: 12 }}>{t('editor.noDshResourcePreviewIsAvailable')}</p>,
       })}
     </div> : null}
+    {native.renderCompactionPreview(areaVisible)}
     {children}
   </section>
 }

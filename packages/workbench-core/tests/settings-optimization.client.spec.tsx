@@ -73,7 +73,9 @@ describe('settings product interactions', () => {
     const { view, writes } = setup({ openOptions: { section: 'pages' } })
     expect(view.getByLabelText('显示 笔记 添加入口')).toBeTruthy()
     expect(view.queryByLabelText('显示 计划 添加入口')).toBeNull()
-    expect(view.getByText('由对话结果打开')).toBeTruthy()
+    const plan = view.getByText('计划', { selector: 'strong' }).closest('article')
+    expect(plan?.textContent).toContain('打开方式: 从具体内容打开')
+    expect(plan?.textContent).toContain('所需上下文: 需要对话')
     expect(writes).toEqual([])
   })
   it('shows a unified catalog with working entry switches and no permissions view', async () => {

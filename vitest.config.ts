@@ -1,5 +1,13 @@
 import { defineConfig } from 'vitest/config'
+import { fileURLToPath } from 'node:url'
+
 export default defineConfig({
+  resolve: {
+    alias: ['slots', 'primitives', 'dockkit'].map(name => ({
+      find: new RegExp('^@deepseek-ai/dsh-client-ui-' + name + '(?:/client)?$'),
+      replacement: fileURLToPath(new URL('./node_modules/@deepseek-ai/dsh-client-ui-' + name + '/src/client/index.ts', import.meta.url)),
+    })),
+  },
   oxc: { jsx: { runtime: 'automatic' } },
   test: {
     // The current DSH Bay candidate owns Core only. Conversation Suite remains

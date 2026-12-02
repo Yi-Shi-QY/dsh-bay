@@ -4,7 +4,7 @@ import { useWorkbenchLocale } from '../foundation/workbench-locale.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { ConversationSnapshot } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ConversationSnapshot, WorkspaceSelectedHandler, WorkspaceSessionAdopter } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { PropsRenderFactories, SessionProviderComponent, FactoryLocalComponent } from '@deepseek-ai/dsh-client-ui-slots'
@@ -380,7 +380,7 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
    * or identity change.
    */
   function useNativeRendererLifetime(renderer: ReturnType<typeof createWorkbenchNativeAreaSlotRenderer> | undefined) {
-    const lifetime = useRef<{ renderer: ReturnType<typeof createWorkbenchNativeAreaSlotRenderer>; token: number }>()
+    const lifetime = useRef<{ renderer: ReturnType<typeof createWorkbenchNativeAreaSlotRenderer>; token: number }>(undefined)
     useEffect(() => {
       if (renderer === undefined) return
       const previous = lifetime.current
@@ -402,7 +402,6 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
     owner: NativeOwner,
     sessionId: string | undefined,
     reference: SessionReference | undefined,
-    selectWorkspace: (workspaceId: string) => Promise<void>,
     selectAgentPreset: (presetId: string) => void,
   ) {
     const openConversationResourceRef = useRef(owner.openConversationResource)
@@ -410,27 +409,27 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
     const onOpenResource = useCallback((address: string, placement?: Record<string, unknown>, source?: Parameters<NonNullable<NativeOwner['openConversationResource']>>[2]) =>
       openConversationResourceRef.current?.(address, placement, source) ?? 'native-fallback', [])
     const startRenderer = useMemo(() => createWorkbenchNativeAreaSlotRenderer(ctx, sessionId, {}, {
-      onSelectWorkspace: selectWorkspace,
       onSelectAgentPreset: selectAgentPreset,
       onOpenResource,
       ...(reference === undefined ? {} : { sessionReference: reference }),
       // Keep each Start occurrence's DSH factory state private even before it
       // has a Session. The stable Workbench occurrence id survives reopening.
       scopeKey: owner.runtimeIdentity ?? `${owner.areaId ?? 'area'}:${owner.instanceId}`,
-    }), [ctx, owner.runtimeIdentity ?? owner.areaId, owner.instanceId, onOpenResource, reference, selectAgentPreset, selectWorkspace, sessionId])
+    }), [ctx, owner.runtimeIdentity ?? owner.areaId, owner.instanceId, onOpenResource, reference, selectAgentPreset, sessionId])
     useNativeRendererLifetime(startRenderer)
     return startRenderer
   }
 
-  function StartSurface({ owner, renderer, placement }: {
+  function StartSurface({ owner, renderer, placement, onWorkspaceSelected }: {
     owner: NativeOwner
     renderer: ReturnType<typeof createWorkbenchNativeAreaSlotRenderer>
     placement: StartPlacement
+    onWorkspaceSelected: WorkspaceSelectedHandler
   }) {
     const { t } = useWorkbenchLocale()
     const presentation = conversationPresentationOf(undefined, undefined, undefined, undefined)
     const content = renderer.renderFactory('conversation.content', {
-      variant: 'embedded', phase: presentation.phase, hero: presentation.hero,
+      variant: 'embedded', phase: presentation.phase, hero: presentation.hero, onWorkspaceSelected,
     })
     return <section
       data-workbench-native-start
@@ -446,11 +445,12 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
     </section>
   }
 
-  function PreparedStart({ owner, reference, renderer, placement }: {
+  function PreparedStart({ owner, reference, renderer, placement, onWorkspaceSelected }: {
     owner: NativeOwner
     reference: SessionReference
     renderer: ReturnType<typeof createWorkbenchNativeAreaSlotRenderer>
     placement: StartPlacement
+    onWorkspaceSelected: WorkspaceSelectedHandler
   }) {
     const { t } = useWorkbenchLocale()
     useDraftCloseGuard(owner, reference.binding)
@@ -471,7 +471,7 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
     )
     const summaryBlank = useSummaryBlank(ctx, owner.sessionId)
     const promotionKey = `${owner.instanceId}:${owner.sessionId}:${owner.bindingGeneration ?? 0}`
-    const attemptedPromotion = useRef<string>()
+    const attemptedPromotion = useRef<string>(undefined)
     const completePreparedConversation = owner.completePreparedConversation
     const instanceId = owner.instanceId
     const sessionId = owner.sessionId
@@ -493,7 +493,7 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
     }, [bindingGeneration, completePreparedConversation, instanceId, promotionKey, sessionId, snapshot.blank, workspaceId])
     const presentation = conversationPresentationOf(owner.sessionId, snapshot as SessionSnapshot, conversation, summaryBlank)
     const content = renderer.renderFactory('conversation.content', {
-      variant: 'embedded', phase: presentation.phase, hero: presentation.hero,
+      variant: 'embedded', phase: presentation.phase, hero: presentation.hero, onWorkspaceSelected,
     })
     return <section
       data-workbench-native-start
@@ -514,11 +514,11 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
   function Start(suppliedOwner: NativeOwner) {
     const { t } = useWorkbenchLocale()
     const owner = suppliedOwner.runtimeIdentity ? { ...suppliedOwner, areaId: suppliedOwner.runtimeIdentity, areaClaim: suppliedOwner.runtimeIdentity + ':' + (suppliedOwner.bindingGeneration ?? 0) } : suppliedOwner
-    const placementRef = useRef<Promise<void>>()
+    const placementRef = useRef<Promise<void>>(undefined)
     const mountedRef = useRef(true)
     const ownerRef = useRef(owner)
-    const selectedAgentPresetRef = useRef<string>()
-    const autoWorkspaceRef = useRef<string>()
+    const selectedAgentPresetRef = useRef<string>(undefined)
+    const autoWorkspaceRef = useRef<string>(undefined)
     const [placement, setPlacement] = useState<StartPlacement>({ phase: 'idle' })
     const [, setSelectedAgentPreset] = useState<string>()
     const [retained, setRetained] = useState<{
@@ -548,6 +548,7 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
       try {
         lease = retainWorkbenchArea(sessions, {
           sessionId: owner.sessionId as SessionId, areaId: owner.areaId, claim: owner.areaClaim,
+          facets: { conversation: true },
         })
       } catch {
         setRetained({ sessionId: owner.sessionId, areaClaim: owner.areaClaim, failed: true })
@@ -560,7 +561,7 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
       })
       return () => { live = false; lease.release() }
     }, [owner.sessionId, owner.areaId, owner.areaClaim])
-    const selectWorkspace = useCallback((workspaceId: string): Promise<void> => {
+    const selectWorkspace = useCallback((workspaceId: string, adopt?: WorkspaceSessionAdopter): Promise<void> => {
       const existing = placementRef.current
       if (existing !== undefined) return existing
       if (ownerRef.current.sessionId !== undefined && ownerRef.current.workspaceId === workspaceId) return Promise.resolve()
@@ -572,8 +573,11 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
         workspaceId,
         presentation: 'start',
         ...(agentPreset === undefined ? {} : { agentPreset }),
-      }).then(() => {
-        if (mountedRef.current) setPlacement({ phase: 'idle' })
+      }).then(target => {
+        if (mountedRef.current) {
+          setPlacement({ phase: 'idle' })
+          adopt?.(target.sessionId as SessionId)
+        }
       }, reason => {
         const code = reason instanceof Error && 'code' in reason ? reason.code : undefined
         if (mountedRef.current) setPlacement({
@@ -606,7 +610,6 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
       owner,
       matchingRetained === undefined ? undefined : owner.sessionId,
       matchingRetained,
-      selectWorkspace,
       selectAgentPreset,
     )
 
@@ -617,11 +620,11 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
       if (retained.failed || retained.reference === undefined) {
         return <p role="alert">{t('start.unavailable')}</p>
       }
-      return <PreparedStart owner={owner} reference={retained.reference} renderer={renderer} placement={placement} />
+      return <PreparedStart owner={owner} reference={retained.reference} renderer={renderer} placement={placement} onWorkspaceSelected={selectWorkspace} />
     }
     return <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       {owner.workspaceId ? <button type="button" disabled={placement.phase === 'placing'} onClick={() => { void selectWorkspace(owner.workspaceId!).catch(() => {}) }}>{t('start.inProject')}</button> : null}
-      <StartSurface owner={owner} renderer={renderer} placement={placement} />
+      <StartSurface owner={owner} renderer={renderer} placement={placement} onWorkspaceSelected={selectWorkspace} />
     </div>
   }
 
@@ -649,10 +652,14 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
     // chat presentation even before the first message. Workers keep the hero.
     const hero = presentation.hero && owner.instanceId !== 'bay-agent-main'
     const { SessionProvider, renderFactorySlot } = owner
+    const onWorkspaceSelected = useCallback<WorkspaceSelectedHandler>(async workspaceId => {
+      if (workspaceId !== owner.workspaceId) throw new Error('The Workbench conversation is already bound')
+    }, [owner.workspaceId])
+    const contentProps = { variant: 'embedded' as const, phase: presentation.phase, hero, onWorkspaceSelected }
     const content = nativeRenderer === undefined
-      ? renderFactorySlot('conversation.content', { variant: 'embedded', phase: presentation.phase, hero },
+      ? renderFactorySlot('conversation.content', contentProps,
         view === 'trajectory' ? { slots: { views: TrajectoryView } } : undefined)
-      : nativeRenderer.renderFactory('conversation.content', { variant: 'embedded', phase: presentation.phase, hero },
+      : nativeRenderer.renderFactory('conversation.content', contentProps,
         (view === 'trajectory' ? { slots: { views: TrajectoryView } } : undefined) as never)
     // `conversation.content` is the DSH transcript/composer body. The native
     // page owner normally renders `conversation.header` beside it;
@@ -676,7 +683,7 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
     const [reference, setReference] = useState<SessionReference>()
     const [error, setError] = useState('')
     const [retry, setRetry] = useState(0)
-    const leaseLifetime = useRef<{ lease: ReturnType<typeof retainWorkbenchArea>; token: number }>()
+    const leaseLifetime = useRef<{ lease: ReturnType<typeof retainWorkbenchArea>; token: number }>(undefined)
     useEffect(() => {
       setReference(undefined)
       setError('')
@@ -687,7 +694,12 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
       let live = true
       let lease: ReturnType<typeof retainWorkbenchArea>
       try {
-        lease = retainWorkbenchArea(sessions, { sessionId: owner.sessionId as SessionId, areaId: owner.areaId, claim: owner.areaClaim })
+        lease = retainWorkbenchArea(sessions, {
+          sessionId: owner.sessionId as SessionId,
+          areaId: owner.areaId,
+          claim: owner.areaClaim,
+          facets: { conversation: true },
+        })
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : String(reason))
         return
@@ -731,11 +743,14 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
         onOpenResource,
         onInspectCall,
         readInspectCallId,
-      }), [ctx, onInspectCall, owner.areaId, owner.instanceId, onOpenResource, owner.sessionId, reference])
+        enableCompactionPreview: view === 'chat',
+      }), [ctx, onInspectCall, owner.areaId, owner.instanceId, onOpenResource, owner.sessionId, reference, view])
     useNativeRendererLifetime(nativeRenderer)
     if (error) return <div role="alert"><p>{t('editor.couldNotConnectToThisConversation')}{error}</p><button type="button" onClick={() => setRetry(value => value + 1)}>{t('editor.reconnectConversation')}</button></div>
     if (!reference) return <WorkbenchPageLoading label={view === 'trajectory' ? t('conversation.trace') : owner.instanceId === 'bay-agent-main' ? 'Bay Agent' : t('editor.workbench.conversation')} icon={view === 'trajectory' ? 'trajectory' : 'message'} />
-    return <Content owner={owner} reference={reference} view={view} nativeRenderer={nativeRenderer} />
+    return <><Content owner={owner} reference={reference} view={view} nativeRenderer={nativeRenderer} />
+      {nativeRenderer?.renderCompactionPreview((owner.lifecycle?.visibility ?? 'visible') === 'visible')}
+    </>
   }
 
   return {

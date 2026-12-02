@@ -8,7 +8,8 @@ import { browserSafeUuid } from '../browser-safe-id.ts'
 /** Browser mirror only; every definition write goes to the root-directory authority. */
 export function createFileWorkbenchSettings(fetcher: typeof fetch = workbenchFetch) {
   let snapshot: SettingsScopeSnapshot<WorkbenchSettingsV4> = { status: 'loading', value: undefined, revision: undefined, writable: false, mode: 'host' }
-  let disposed = false, refreshing = false
+  let disposed = false
+  let refreshing: Promise<void> | undefined
   let scopedWorkbenchId: string | undefined
   const listeners = new Set<() => void>()
   const notify = () => { for (const listener of listeners) listener() }
@@ -22,12 +23,12 @@ export function createFileWorkbenchSettings(fetcher: typeof fetch = workbenchFet
     if (!disposed && (snapshot.revision === undefined || next.revision >= snapshot.revision) && JSON.stringify(next) !== JSON.stringify(snapshot)) { snapshot = next; notify() }
     return result.value
   }
-  const refresh = async () => {
-    if (disposed || refreshing) return
-    refreshing = true
-    try { await request({ action: 'snapshot' }) }
-    catch { if (!disposed) { snapshot = { ...snapshot, status: 'unavailable', writable: false }; notify() } }
-    finally { refreshing = false }
+  const refresh = () => {
+    if (disposed) return Promise.resolve()
+    refreshing ??= request({ action: 'snapshot' }).then(() => {}, () => {
+      if (!disposed) { snapshot = { ...snapshot, status: 'unavailable', writable: false }; notify() }
+    }).finally(() => { refreshing = undefined })
+    return refreshing
   }
   const patch = (operation: SettingsScopePathOperation) => request<SettingsScopePatchResult>({ action: 'patch', operation: scopedWorkbenchId && operation.path[0] === 'backgroundAi'
     ? { ...operation, path: ['workbenches', scopedWorkbenchId, ...operation.path] }

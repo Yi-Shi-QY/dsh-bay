@@ -5,7 +5,7 @@ import type { RestoredPortableWorkbenchContextV1 } from './foundation/workbench-
 import type { PortableBayAgentOrchestrationV1 } from './foundation/workbench-bay-agent-work.ts'
 import type { WorkbenchExtensionConsentV1 } from './workbench-extension-access.ts'
 export const DISTRIBUTION_ROUTE = '/api/workbench/distribution/v4'
-export const CORE_PORTABLE_EDITORS = ['workbench.project-overview','workbench.conversation.start','workbench.conversation','workbench.agent-trajectory','workbench.workspace-files','workbench.document-preview','workbench.browser','workbench.terminal','workbench.plan','workbench.changes-review','workbench.subagent-chat','workbench.schedule-task','workbench.guide'] as const
+export const CORE_PORTABLE_EDITORS = ['workbench.project-overview','workbench.conversation.start','workbench.conversation','workbench.agent-trajectory','workbench.workspace-files','workbench.document-preview','workbench.browser','workbench.terminal','workbench.plan','workbench.changes-review','workbench.subagent-chat','workbench.schedule-task','workbench.guide','workbench.browser.standalone','workbench.help'] as const
 export interface DistributionImportDestination { parentPath: string; folderName: string }
 export interface DistributionImportStatus {
   transactionId: string; archiveSha256: string; workbenchId: string; name: string; createdAt: number

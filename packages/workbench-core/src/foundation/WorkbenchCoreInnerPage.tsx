@@ -134,8 +134,8 @@ function WorkbenchCoreInnerPageView(props: WorkbenchCoreInnerPageProps): ReactNo
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsOptions, setSettingsOptions] = useState<WorkbenchSettingsOpenOptionsV1>()
   const [homeOptions, setHomeOptions] = useState<WorkbenchSettingsOpenOptionsV1>()
-  const homeNavigation = useRef<(options?: WorkbenchSettingsOpenOptionsV1) => void>()
-  const homeLeave = useRef<() => Promise<boolean>>()
+  const homeNavigation = useRef<(options?: WorkbenchSettingsOpenOptionsV1) => void>(undefined)
+  const homeLeave = useRef<() => Promise<boolean>>(undefined)
   const registerHomeNavigation = useCallback((navigate: (options?: WorkbenchSettingsOpenOptionsV1) => void) => {
     homeNavigation.current = navigate; return () => { homeNavigation.current = undefined }
   }, [])
@@ -325,7 +325,7 @@ function WorkbenchCoreInnerPageView(props: WorkbenchCoreInnerPageProps): ReactNo
     : { position: 'fixed', inset: 0, zIndex: WORKBENCH_SURFACE_LAYER }
 
   return createPortal(<div data-workbench-inner-page data-workbench-mode={mode.mode} data-workbench-id={mode.workbenchId} data-workbench-surface={surfaceContext.kind} data-workbench-desktop-content={desktopGeometry.desktop || undefined} aria-busy={mode.mode === 'exiting'} style={surfaceStyle}>
-    <div {...(mode.mode === 'exiting' ? { inert: '' } : {})} style={{ position: 'absolute', inset: 0 }}>
+    <div {...(mode.mode === 'exiting' ? { inert: true } : {})} style={{ position: 'absolute', inset: 0 }}>
       <WorkbenchSharedCanvasViewport client={props.collaborationClient} enabled={surfaceContext.kind === 'lan-participant'}>
         <WorkbenchFrame {...frameProps} />
       </WorkbenchSharedCanvasViewport>

@@ -7,7 +7,7 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { LlmAdapter, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolsService from '@deepseek-ai/dsh-tools'
-import { apply as applyNativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
+import { apply as applyNativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import * as jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
@@ -46,7 +46,7 @@ async function fixture() {
   await root.plugin(LlmRuntime)
   await root.plugin(SystemPrompt)
   await root.plugin(ToolsService)
-  await root.plugin({ apply: applyNativeToolExecutor, inject: ['tools'] })
+  await root.plugin({ apply: applyNativeToolRegistry, inject: ['tools'] })
   await root.plugin(TokenMeter)
   await jsonl.apply(root, { root: storage, compression: 'none' })
   const adapter = new FakeAdapter()

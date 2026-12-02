@@ -48,6 +48,27 @@ async function fileAuthority() {
   return { directory, access, fetcher, responses }
 }
 
+it('waits for an in-flight directory refresh during browser startup', async () => {
+  const authority = await fileAuthority()
+  const pending = Promise.withResolvers<void>()
+  const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    await pending.promise
+    return authority.fetcher(url, init)
+  })
+  const fileSettings = createFileWorkbenchSettings(fetcher)
+  cleanup.push(() => fileSettings.dispose())
+
+  const backgroundRefresh = fileSettings.refresh()
+  const startupRefresh = fileSettings.refresh()
+  expect(startupRefresh).toBe(backgroundRefresh)
+  expect(fileSettings.scope.getSnapshot().status).toBe('loading')
+  pending.resolve()
+  await startupRefresh
+
+  expect(fileSettings.scope.getSnapshot().status).toBe('ready')
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
 it('archives, restores, and removes a workbench through the file-authoritative directory route', async () => {
   const authority = await fileAuthority()
   const fileSettings = createFileWorkbenchSettings()
@@ -254,7 +275,7 @@ describe('Core additive browser foundation', () => {
   })
   it('declares only the official services it reads', () => {
     expect(inject).toEqual([
-      'connection', 'slots', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession', 'configForms', 'modules', 'locale', 'conversation',
+      'connection', 'slots', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus', 'configForms', 'modules', 'locale', 'conversation',
       'remote', 'remote.session', 'remote.settings', 'remote.agentPresets', 'remote.pluginInventory', 'remote.pluginManager', 'remote.workspaceFiles', 'webTerminals', 'sidebarRight', 'sidebarRightTabs', 'shortcuts', 'resources', 'contextMenus', 'theme', 'uiConversation', 'cordisInspect',
     ])
   })
@@ -363,14 +384,16 @@ describe('Core additive browser foundation', () => {
 
   it('registers native Conversation editors from Core without a Suite identity', async () => {
     const b = await bench()
-    // Start and Project Files are root-scoped entries.  Browser is a native
-    // DSH sidebar body and therefore follows the same explicit Session/Area
-    // binding as Files and Terminal; it must not create an unbound root tab.
-    expect(b.slots.entries('workbench.editor.root')).toHaveLength(2)
-    expect(b.slots.entries('workbench.editor.root')[0]?.component).toBeTypeOf('function')
-    // Core now registers the complete DSH 0.2.0-rc.2 native Area roster:
-    // Conversation, trajectory, the four original sidebar bodies, and the
-    // five resource/guide bodies introduced by the upstream release.
+    const rootEditors = b.slots.entries('workbench.editor.root')
+    expect(rootEditors.map(row => row.options.id).sort()).toEqual([
+      'workbench.browser.standalone', 'workbench.conversation.start', 'workbench.help', 'workbench.workspace-files',
+    ])
+    expect(rootEditors.every(row => typeof row.component === 'function')).toBe(true)
+    for (const id of ['workbench.browser.standalone', 'workbench.help']) {
+      const entry = rootEditors.find(row => row.options.id === id)
+      const metadata = (entry?.inject as () => { workbenchEditor: Record<string, unknown> })().workbenchEditor
+      expect(metadata).toMatchObject({ schemaVersion: 1, declaration: { requiredBinding: 'none', binding: { unbound: 'available', sharing: 'none' } } })
+    }
     expect(b.slots.entries('workbench.editor.session').map(row => row.component)).toHaveLength(10)
     expect(b.slots.entries('workbench.editor.session').every(row => typeof row.component === 'function')).toBe(true)
     const browser = b.slots.entries('workbench.editor.session').find(row => row.options.id === 'workbench.browser')

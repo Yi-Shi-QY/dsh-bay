@@ -168,7 +168,7 @@ export type {
 
 /** Core uses the same injected DSH faces as the frozen Workbench Frame. */
 export const inject = [
-  'connection', 'slots', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession', 'configForms', 'modules', 'locale', 'conversation',
+  'connection', 'slots', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus', 'configForms', 'modules', 'locale', 'conversation',
   'remote', 'remote.session', 'remote.settings', 'remote.agentPresets', 'remote.pluginInventory', 'remote.pluginManager', 'remote.workspaceFiles', 'webTerminals', 'sidebarRight', 'sidebarRightTabs', 'shortcuts', 'resources', 'contextMenus', 'theme', 'uiConversation', 'cordisInspect',
 ] as const
 
@@ -334,6 +334,7 @@ export async function apply(ctx: WorkbenchCoreClientContextV1): Promise<void> {
           const timer = window.setInterval(() => { void reportMetrics() }, 1_000)
           stopRuntimeMetrics = () => { window.clearInterval(timer) }
         }
+        if (!stopped) foundation.startExtensionInventory()
       }
       else {
         mountBrowserWorkbenchStatusShell(t('window.mountFailed'))

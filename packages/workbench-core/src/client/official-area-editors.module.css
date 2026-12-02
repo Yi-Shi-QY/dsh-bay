@@ -122,6 +122,144 @@
   background: var(--ds-specific-sidebar-fill, var(--dsw-specific-sidebar-fill, transparent));
 }
 
+.helpPage {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  gap: 24px;
+  overflow: auto;
+  padding: clamp(18px, 3vw, 32px);
+  background: var(--dsw-alias-bg-base, Canvas);
+  color: var(--dsw-alias-label-primary, CanvasText);
+}
+
+.helpHero {
+  max-width: 880px;
+  padding: clamp(20px, 3vw, 32px);
+  border: 1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 12%, transparent));
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse at 94% 2%, color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f7ee8) 14%, transparent), transparent 46%),
+    var(--dsw-alias-bg-layer-1, Canvas);
+  box-shadow: 0 12px 32px color-mix(in srgb, currentColor 5%, transparent);
+}
+
+.helpEyebrow {
+  display: inline-flex;
+  align-items: center;
+  color: var(--dsw-alias-state-business-primary, #4f7ee8);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .1em;
+}
+
+.helpHero h2 {
+  margin: 12px 0 8px;
+  font-size: clamp(22px, 3vw, 30px);
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+
+.helpHero > p {
+  max-width: 700px;
+  margin: 0;
+  color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 70%, transparent));
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.helpContextNote {
+  margin-top: 18px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--dsw-alias-state-business-primary, #4f7ee8);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f7ee8) 7%, transparent);
+  color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 78%, transparent));
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.helpGroups {
+  display: grid;
+  max-width: 1100px;
+  gap: 24px;
+  padding-bottom: 12px;
+}
+
+.helpGroupTitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.helpGroupTitle::before {
+  width: 4px;
+  height: 17px;
+  border-radius: 4px;
+  background: var(--dsw-alias-state-business-primary, #4f7ee8);
+  content: '';
+}
+
+.helpCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 10px;
+}
+
+.helpCard {
+  min-width: 0;
+  padding: 14px 15px;
+  border: 1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 11%, transparent));
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-1, Canvas);
+  transition: border-color var(--workbench-official-fast) var(--workbench-official-ease), transform var(--workbench-official-fast) var(--workbench-official-ease), box-shadow var(--workbench-official-fast) var(--workbench-official-ease);
+}
+
+.helpCard:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f7ee8) 38%, var(--dsw-alias-border-l2, transparent));
+  box-shadow: 0 8px 20px color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.helpCardHeader {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.helpCardHeader h4 {
+  min-width: 0;
+  margin: 1px 0 0;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+.helpContextBadge {
+  flex: none;
+  max-width: 56%;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f7ee8) 20%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f7ee8) 7%, transparent);
+  color: var(--dsw-alias-label-secondary, currentColor);
+  font-size: 10px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.helpCard > p {
+  margin: 10px 0 0;
+  color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 72%, transparent));
+  font-size: 12px;
+  line-height: 1.65;
+}
+
 @keyframes workbenchOfficialDetailsIn {
   from { opacity: 0; transform: translateX(8px); }
   to { opacity: 1; transform: translateX(0); }
@@ -150,11 +288,16 @@
   .toolbarForm input,
   .browserToolbar input,
   .browserNotice,
-  .fileTreeRow {
+  .fileTreeRow,
+  .helpCard {
     transition: none;
   }
 
   .resourcePreview {
     animation: none;
+  }
+
+  .helpCard:hover {
+    transform: none;
   }
 }

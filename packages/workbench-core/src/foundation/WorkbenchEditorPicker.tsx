@@ -27,7 +27,7 @@ export function WorkbenchEditorPicker({ editors, mode, onSelect, unavailable, pr
   const groups = new Map<string, { name: string; order: number; editors: WorkbenchEditorCatalogRow[] }>()
   for (const editor of editors) {
     const folder = editorMenuFolder(editor, preferences)
-    const name = folder.id === 'builtin' ? t('page.builtin') : folder.id === 'default:扩展' ? t('page.extensions') : folder.name
+    const name = folder.labelKey ? t(folder.labelKey) : folder.id === 'default:扩展' ? t('page.extensions') : folder.name
     const label = workbenchPageTitle(t, editor.id, editor.label)
     if (![label, editor.label, editor.id, name].some(value => value.toLocaleLowerCase().includes(search))) continue
     const group = groups.get(folder.id) ?? { name, order: folder.order, editors: [] }

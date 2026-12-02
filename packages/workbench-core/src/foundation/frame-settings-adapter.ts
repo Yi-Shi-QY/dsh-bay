@@ -99,7 +99,7 @@ export interface WorkbenchDirectory {
   getHiddenAreas?(workbenchId: string): readonly { areaId: string; label: string }[]
   showArea?(workbenchId: string, areaId: string): Promise<void>
   memoryRequest?<T>(input: Record<string, unknown>): Promise<T>
-  completeRequest?<T>(input: Record<string, unknown>): Promise<T>
+  supportsFullWorkbenchPackageImport?: boolean
   pickParentDirectory?(): Promise<string | undefined>
   getAreaProjects?(workbenchId: string): Readonly<Record<string, import('../workbench-directory-contract.ts').AreaProjectV1>>
   getRootPath?(workbenchId: string): string | undefined

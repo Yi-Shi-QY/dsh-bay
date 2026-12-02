@@ -48,7 +48,7 @@ export function FloatingWorkspaceIcon({ size = 24, className }: { size?: number;
 }
 
 export function FloatingWorkspaceToolbarButton({ runtime, workbenchId, canvasRef, className, disabled }: {
-  runtime: FloatingWorkspaceRuntime; workbenchId: string; canvasRef: RefObject<HTMLDivElement>; className: string | undefined; disabled: boolean
+  runtime: FloatingWorkspaceRuntime; workbenchId: string; canvasRef: RefObject<HTMLDivElement | null>; className: string | undefined; disabled: boolean
 }) {
   const { t } = useWorkbenchLocale()
   const [menu, setMenu] = useState(false), anchor = useRef<HTMLButtonElement>(null), surface = useRef<HTMLDivElement>(null)
@@ -74,7 +74,7 @@ export function FloatingWorkspaceToolbarButton({ runtime, workbenchId, canvasRef
 interface Props {
   runtime: FloatingWorkspaceRuntime
   workbenchId: string
-  canvasRef: RefObject<HTMLDivElement>
+  canvasRef: RefObject<HTMLDivElement | null>
   visible: boolean
   editors: readonly WorkbenchEditorCatalogRow[]
   hidden: readonly string[]
@@ -109,7 +109,7 @@ export function WorkbenchFloatingWorkspace(props: Props) {
   const openBindingPicker = (id: string) => { setMenu(undefined); setBindingTabId(id) }
   const [tabQuery, setTabQuery] = useState('')
   const [drop, setDrop] = useState<{ areaId: string; edge: DropEdge; rect: DOMRect; reason?: string | undefined }>()
-  const gesture = useRef<() => void>()
+  const gesture = useRef<() => void>(undefined)
   const windowRef = useRef<HTMLDivElement>(null)
   const strip = useRef<HTMLDivElement>(null)
   const suppressClick = useRef(false)

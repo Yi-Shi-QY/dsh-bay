@@ -1,7 +1,9 @@
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { buildExport, bundlePlatform, verifyWorkbenchBundleForCreator } from './host-workbench-bundle-route.ts'
 import { WORKBENCH_COMPLETE_EXTENSIONS, type CompleteExtensions } from './host-complete-extensions.ts'
 import { WORKBENCH_DIRECTORY_SERVICE } from './workbench-directory-contract.ts'
@@ -38,12 +40,14 @@ async function candidatePath(cwd: string | undefined, input: string, type: 'dire
 export function installWorkbenchCreatorPackageTool(ctx: Context): (() => void) | undefined {
   const tools = ctx.get('tools', false)
   const presets = ctx.get('agentPresets', false)
-  if (!tools || !presets) return undefined
+  const agents = ctx.get('agents', false)
+  if (!tools || !presets || !agents) return undefined
+  const registry = new AgentToolRegistry()
   const isCreator = (session: Parameters<typeof presets.presetForSession>[0]) => {
     const preset = presets.presetForSession(session) ?? presets.defaultId
     return preset === 'cordis' || preset === 'creator' || preset === 'workbench-creator'
   }
-  return tools.register(defineTool({
+  const disposeTool = registry.register(defineTool({
     name: 'workbench_package_check',
     description: 'Creator-only distribution preflight. Check an extension source directory or final .tgz (extension), dry-run a complete/template export of this Session’s Workbench (export), or verify an original .dshbay.zip (archive). Use only with the owner’s request. Returns blockers and next steps; never installs, imports, or saves an archive.',
     parameters: {
@@ -104,5 +108,18 @@ export function installWorkbenchCreatorPackageTool(ctx: Context): (() => void) |
       }
     },
     presentCall: () => ({ card: 'generic', kind: 'read', title: '检查工作台分发' }),
-  }), { when: ({ agent }) => !currentWorkbenchExecutionOrigin() && isCreator(agent.session) })
+  }))
+  const sync = (agent: Agent) => registry.set(agent, isCreator(agent.session) ? ['workbench_package_check'] : [])
+  const disposeRegistry = tools.include(registry)
+  const disposeCreated = ctx.on('agent/created', ({ agent }) => { sync(agent); return undefined })
+  const disposeSelected = ctx.on('agent-preset/selected', (sessionId) => {
+    for (const agent of agents.list()) if (agent.id === sessionId) sync(agent)
+  })
+  for (const agent of agents.list()) sync(agent)
+  return () => {
+    disposeSelected()
+    disposeCreated()
+    disposeRegistry()
+    disposeTool()
+  }
 }

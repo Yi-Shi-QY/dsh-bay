@@ -69,6 +69,7 @@ export const WORKBENCH_OFFICIAL_AREA_EDITOR_IDS = Object.freeze({
   files: 'workbench.workspace-files',
   terminal: 'workbench.terminal',
   browser: 'workbench.browser',
+  standaloneBrowser: 'workbench.browser.standalone',
   documentPreview: 'workbench.document-preview',
   start: 'workbench.conversation.start',
   conversation: 'workbench.conversation',
@@ -77,6 +78,7 @@ export const WORKBENCH_OFFICIAL_AREA_EDITOR_IDS = Object.freeze({
   plan: 'workbench.plan',
   scheduleTask: 'workbench.schedule-task',
   guide: 'workbench.guide',
+  help: 'workbench.help',
   subagentChat: 'workbench.subagent-chat',
 })
 
@@ -187,19 +189,19 @@ function WorkspaceFilesEditor({ owner, ctx }: { owner: AreaProps; ctx: Context }
   const [error, setError] = useState<string>()
   const [scrollTop, setScrollTop] = useState(stored.scrollTop ?? 0)
   const scrollTopRef = useRef(stored.scrollTop ?? 0)
-  const scrollPersistTimerRef = useRef<ReturnType<typeof globalThis.setTimeout>>()
+  const scrollPersistTimerRef = useRef<ReturnType<typeof globalThis.setTimeout>>(undefined)
   const levelsRef = useRef(levels)
   const expandedRef = useRef(expanded)
   // A scroll settle, directory refresh, or React replay can present the same
   // serializable snapshot more than once. Avoid turning an identical editor
   // state into another layout write; token/output updates never reach this
   // path in the first place.
-  const persistedStateFingerprintRef = useRef<string>()
+  const persistedStateFingerprintRef = useRef<string>(undefined)
   const scrollRef = useRef<HTMLDivElement>(null)
   const controller = useMemo(() => new AbortController(), [owner.instanceId])
   const [nativePreview, setNativePreview] = useState<ReturnType<typeof createWorkbenchNativeAreaSlotRenderer>>()
   const [preview, setPreview] = useState<{ readonly address: string; readonly claim: SidebarRightTabClaim; readonly implementationId: string; readonly info: SidebarRightTabInfo }>()
-  const previewLifetime = useRef<AbortController>()
+  const previewLifetime = useRef<AbortController>(undefined)
   const rootStatus = cwd === undefined ? undefined : levels[cwd]?.status
   const closePreview = useCallback(() => {
     previewLifetime.current?.abort()
@@ -349,7 +351,7 @@ function WorkspaceFilesEditor({ owner, ctx }: { owner: AreaProps; ctx: Context }
           visible: true,
           signal,
           navigation: { address, params: undefined, revision: 0 },
-          actions: { close: closePreview, openResource: (next: string) => openAddress(next), openTab: () => { throw new Error(t('native.filesOnly')) } },
+          actions: { bindCommands: () => () => {}, close: closePreview, openResource: (next: string) => openAddress(next), openTab: () => { throw new Error(t('native.filesOnly')) } },
         },
       } as SidebarRightTabInfo })
     } catch {
@@ -434,10 +436,10 @@ function NativeTerminalScreen({ model, state, theme, visible = true, focused = f
   const { t } = useWorkbenchLocale()
   const terminalLabel = label ?? t('editor.workbench.terminal')
   const element = useRef<HTMLDivElement>(null)
-  const terminal = useRef<Terminal>()
-  const fit = useRef<FitAddon>()
-  const colors = useRef<DshTerminalTheme>()
-  const cursor = useRef<{ dispose(): void }>()
+  const terminal = useRef<Terminal>(undefined)
+  const fit = useRef<FitAddon>(undefined)
+  const colors = useRef<DshTerminalTheme>(undefined)
+  const cursor = useRef<{ dispose(): void }>(undefined)
   const lastRevision = useRef(0)
   const current = useRef({ state, visible, focused })
   current.current = { state, visible, focused }
@@ -683,21 +685,21 @@ function restoreBrowserState(value: unknown) {
 }
 
 /** Web-only preview adapter. An iframe load is not proof that a site rendered. */
-function BrowserPreview({ url, title, sandboxed, onLoad, onError }: { url: string; title: string; sandboxed: boolean; onLoad: () => void; onError: () => void }) {
+function BrowserPreview({ url, title, sandboxed, standalone, onLoad, onError }: { url: string; title: string; sandboxed: boolean; standalone: boolean; onLoad: () => void; onError: () => void }) {
   const { t } = useWorkbenchLocale()
   const [ready, setReady] = useState(false)
-  return <WorkbenchPageTransition loading={!ready} label={t('editor.webPage')} icon="browser"><iframe title={title} src={url} sandbox={sandboxed ? 'allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox' : undefined} referrerPolicy="no-referrer" onLoad={() => { setReady(true); onLoad() }} onErrorCapture={() => { setReady(true); onError() }} style={{ minHeight: 0, flex: 1, width: '100%', border: 0, background: 'var(--dsw-alias-bg-base, transparent)' }} /></WorkbenchPageTransition>
+  return <WorkbenchPageTransition loading={!ready} label={t('editor.webPage')} icon="browser"><iframe title={title} src={url} sandbox={standalone ? 'allow-scripts allow-forms' : sandboxed ? 'allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox' : undefined} referrerPolicy="no-referrer" onLoad={() => { setReady(true); onLoad() }} onErrorCapture={() => { setReady(true); onError() }} style={{ minHeight: 0, flex: 1, width: '100%', border: 0, background: 'var(--dsw-alias-bg-base, transparent)' }} /></WorkbenchPageTransition>
 }
 
-function BrowserEditor({ owner }: { owner: AreaProps }): ReactNode {
+function BrowserEditor({ owner, standalone = false }: { owner: AreaProps; standalone?: boolean }): ReactNode {
   const { t } = useWorkbenchLocale()
-  const [initial] = useState(() => restoreBrowserState(owner.state))
+  const [initial] = useState(() => restoreBrowserState(standalone ? undefined : owner.state))
   const [history, setHistory] = useState<readonly string[]>(initial.history)
   const [index, setIndex] = useState(initial.index)
   const [draft, setDraft] = useState(initial.history[initial.index] ?? '')
   const [message, setMessage] = useState<string | undefined>(initial.invalid ? t('native.badSavedUrl') : undefined)
   const [revision, setRevision] = useState(0)
-  const loadedRevision = useRef<number>()
+  const loadedRevision = useRef<number>(undefined)
   // Remounting loads the last controlled URL, not the previous unreadable URL.
   const [unknown, setUnknown] = useState(false)
   const [sandboxed, setSandboxed] = useState(true)
@@ -706,6 +708,7 @@ function BrowserEditor({ owner }: { owner: AreaProps }): ReactNode {
   const externalDraft = parseBrowserAddress(draft)?.href
   const paused = owner.lifecycle?.visibility === 'background' && owner.lifecycle.background === 'pause'
   const persist = (nextHistory: readonly string[], nextIndex: number, nextUnknown = false): void => {
+    if (standalone) return
     const next = nextHistory[nextIndex]
     owner.setState({ history: [...nextHistory], index: nextIndex, ...(next === undefined ? {} : { url: next }), unknown: nextUnknown })
   }
@@ -744,7 +747,7 @@ function BrowserEditor({ owner }: { owner: AreaProps }): ReactNode {
       <div style={{ display: 'flex', minWidth: 0, flex: '1 1 120px', alignItems: 'center', gap: 4, position: 'relative' }}><input aria-label={t('editor.browserAddress')} value={draft} onChange={event => setDraft(event.target.value)} placeholder={t('editor.enterAnHttpSAddress')} spellCheck={false} style={{ boxSizing: 'border-box', width: '100%', height: 28, minWidth: 0, padding: '0 9px', color: unknown ? 'var(--dsw-alias-label-tertiary, currentColor)' : 'var(--dsw-alias-label-primary, currentColor)', font: 'inherit', background: unknown ? 'var(--dsw-alias-bg-layer-2, #222)' : 'var(--dsw-alias-bg-layer-1, #222)', border: '.5px solid var(--dsw-alias-border-l2, #555)', borderRadius: 6, outline: 'none' }} /></div>
       <button type="submit" aria-label={t('editor.go')} title={t('editor.go')} style={{ width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer' }}><IconChevronRightOutlineMedium /></button>
       <button type="button" aria-label={t('editor.openTheCurrentKnownAddressInA')} title={t('editor.openTheCurrentKnownAddressInA')} disabled={url === undefined || unknown} onClick={() => { if (url !== undefined && typeof window !== 'undefined') window.open(url, '_blank', 'noopener,noreferrer') }} style={{ width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', border: 0, borderRadius: 6, background: 'transparent', color: 'var(--dsw-alias-label-secondary, currentColor)', cursor: 'pointer' }}><IconRightUpOutlineMedium /></button>
-      <button type="button" aria-label={sandboxed ? t('native.disableSandbox') : t('native.restoreSandbox')} title={sandboxed ? t('native.disableSandbox') : t('native.restoreSandbox')} disabled={url === undefined} aria-pressed={!sandboxed} onClick={() => { setSandboxed(value => !value); reload() }} style={{ width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', border: 0, borderRadius: 6, background: sandboxed ? 'transparent' : 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #b42318) 10%, transparent)', color: sandboxed ? 'var(--dsw-alias-label-secondary, currentColor)' : 'var(--dsw-alias-state-error-primary, #b42318)', cursor: 'pointer' }}><IconShieldOutlineMedium /></button>
+      {!standalone ? <button type="button" aria-label={sandboxed ? t('native.disableSandbox') : t('native.restoreSandbox')} title={sandboxed ? t('native.disableSandbox') : t('native.restoreSandbox')} disabled={url === undefined} aria-pressed={!sandboxed} onClick={() => { setSandboxed(value => !value); reload() }} style={{ width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', border: 0, borderRadius: 6, background: sandboxed ? 'transparent' : 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #b42318) 10%, transparent)', color: sandboxed ? 'var(--dsw-alias-label-secondary, currentColor)' : 'var(--dsw-alias-state-error-primary, #b42318)', cursor: 'pointer' }}><IconShieldOutlineMedium /></button> : null}
     </form>
     <div className={css.browserNotice} data-workbench-browser-web-limit="" style={{ display: 'flex', flexWrap: 'wrap', flexShrink: 0, alignItems: 'center', gap: '4px 12px', padding: '6px 10px', fontSize: 12, lineHeight: 1.5, borderBottom: '.5px solid var(--dsw-alias-border-l3, transparent)', color: 'var(--dsw-alias-label-secondary, currentColor)' }}>
       <span style={{ flex: '1 1 180px', minWidth: 0, overflowWrap: 'anywhere' }}>{t('editor.someSitesBlockEmbeddingIfAPage')}</span>
@@ -753,8 +756,83 @@ function BrowserEditor({ owner }: { owner: AreaProps }): ReactNode {
     {!sandboxed ? <div role="status" style={{ padding: '6px 12px', background: 'color-mix(in srgb, var(--dsw-alias-state-warning-primary, #8a4b08) 8%, transparent)', color: 'var(--dsw-alias-state-warning-primary, #8a4b08)', fontSize: 11 }}>{t('editor.sandboxingIsOffThisPageCanNavigate')}</div> : null}
     {loadFailed ? <div role="status" style={{ padding: '6px 12px', color: 'var(--dsw-alias-state-error-primary, #b42318)', background: 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #b42318) 8%, transparent)', fontSize: 11 }}>{t('editor.thePageCouldNotLoadCheckThe')}</div> : null}
     {message === undefined ? null : <p role="alert" style={{ overflowWrap: 'anywhere', margin: 0, padding: '10px 12px', color: 'var(--dsw-alias-state-error-primary, #b42318)', background: 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #b42318) 8%, transparent)' }}>{message}</p>}
-    {paused ? <div data-workbench-official-area-state="browser-paused" role="status" style={{ display: 'flex', flex: 1, minHeight: 0, justifyContent: 'center', alignItems: 'center', padding: 24, color: 'var(--dsw-alias-label-tertiary, currentColor)', textAlign: 'center' }}>{t('editor.previewPausedInTheBackgroundActivateThis')}</div> : url === undefined ? <div data-workbench-official-area-state="browser-empty" style={{ display: 'flex', flex: 1, minHeight: 0, justifyContent: 'center', alignItems: 'center', padding: 24, color: 'var(--dsw-alias-label-tertiary, currentColor)', textAlign: 'center' }}>{t('editor.enterAnHttpSAddressToBrowse')}</div> : <BrowserPreview key={`${url}:${String(revision)}:${sandboxed ? 'sandbox' : 'open'}`} title={currentHost === undefined ? t('native.browserTitle') : currentHost} url={url} sandboxed={sandboxed} onLoad={reportLoaded} onError={() => setLoadFailed(true)} />}
+    {paused ? <div data-workbench-official-area-state="browser-paused" role="status" style={{ display: 'flex', flex: 1, minHeight: 0, justifyContent: 'center', alignItems: 'center', padding: 24, color: 'var(--dsw-alias-label-tertiary, currentColor)', textAlign: 'center' }}>{t('editor.previewPausedInTheBackgroundActivateThis')}</div> : url === undefined ? <div data-workbench-official-area-state="browser-empty" style={{ display: 'flex', flex: 1, minHeight: 0, justifyContent: 'center', alignItems: 'center', padding: 24, color: 'var(--dsw-alias-label-tertiary, currentColor)', textAlign: 'center' }}>{t('editor.enterAnHttpSAddressToBrowse')}</div> : <BrowserPreview standalone={standalone} key={`${url}:${String(revision)}:${sandboxed ? 'sandbox' : 'open'}`} title={currentHost === undefined ? t('native.browserTitle') : currentHost} url={url} sandboxed={sandboxed} onLoad={reportLoaded} onError={() => setLoadFailed(true)} />}
     {unknown ? <p style={{ margin: 0, padding: '4px 10px', color: 'var(--dsw-alias-label-tertiary, currentColor)', fontSize: 11, borderTop: '.5px solid var(--dsw-alias-border-l3, transparent)' }}>{t('editor.theEmbeddedPageNavigatedDshCannotRead')}</p> : null}
+  </section>
+}
+
+const WORKBENCH_HELP_GROUPS: readonly {
+  readonly id: string
+  readonly label: WorkbenchMessageKey
+  readonly pages: readonly {
+    readonly label: WorkbenchMessageKey
+    readonly description: WorkbenchMessageKey
+    readonly context: WorkbenchMessageKey
+  }[]
+}[] = [
+  {
+    id: 'general',
+    label: 'help.group.general',
+    pages: [
+      { label: 'editor.workbench.browser.standalone', description: 'help.browser.standalone', context: 'settings.binding.none' },
+      { label: 'editor.workbench.help', description: 'help.featureGuide', context: 'settings.binding.none' },
+    ],
+  },
+  {
+    id: 'project',
+    label: 'help.group.project',
+    pages: [
+      { label: 'editor.workbench.workspace-files', description: 'help.projectFiles', context: 'settings.binding.project' },
+    ],
+  },
+  {
+    id: 'conversation',
+    label: 'help.group.conversation',
+    pages: [
+      { label: 'editor.workbench.conversation.start', description: 'help.startConversation', context: 'settings.binding.workspace' },
+      { label: 'editor.workbench.conversation', description: 'help.conversation', context: 'settings.binding.session' },
+      { label: 'editor.workbench.agent-trajectory', description: 'help.agentTrace', context: 'settings.binding.session' },
+      { label: 'editor.workbench.terminal', description: 'help.terminal', context: 'settings.binding.session' },
+      { label: 'editor.workbench.browser', description: 'help.conversationBrowser', context: 'settings.binding.session' },
+      { label: 'editor.workbench.changes-review', description: 'help.changesReview', context: 'settings.binding.session' },
+      { label: 'editor.workbench.plan', description: 'help.plan', context: 'settings.binding.session' },
+      { label: 'editor.workbench.schedule-task', description: 'help.scheduledTasks', context: 'settings.binding.session' },
+      { label: 'editor.workbench.guide', description: 'help.conversationGuide', context: 'settings.binding.session' },
+      { label: 'editor.workbench.subagent-chat', description: 'help.subagentConversation', context: 'settings.binding.session' },
+    ],
+  },
+  {
+    id: 'resource',
+    label: 'help.group.resource',
+    pages: [
+      { label: 'editor.workbench.document-preview', description: 'help.documentPreview', context: 'settings.binding.resource' },
+    ],
+  },
+]
+
+function WorkbenchHelpEditor(): ReactNode {
+  const { t } = useWorkbenchLocale()
+  return <section className={`${css.officialArea} ${css.helpPage}`} data-workbench-official-area="help">
+    <header className={css.helpHero}>
+      <span className={css.helpEyebrow}>{t('help.eyebrow')}</span>
+      <h2>{t('help.title')}</h2>
+      <p>{t('help.intro')}</p>
+      <aside className={css.helpContextNote}>{t('help.contextNote')}</aside>
+    </header>
+    <div className={css.helpGroups}>
+      {WORKBENCH_HELP_GROUPS.map(group => <section className={css.helpGroup} key={group.id} aria-labelledby={`workbench-help-${group.id}`}>
+        <h3 id={`workbench-help-${group.id}`} className={css.helpGroupTitle}>{t(group.label)}</h3>
+        <div className={css.helpCards}>
+          {group.pages.map(page => <article className={css.helpCard} key={page.label}>
+            <div className={css.helpCardHeader}>
+              <h4>{t(page.label)}</h4>
+              <span className={css.helpContextBadge}>{t(page.context)}</span>
+            </div>
+            <p>{t(page.description)}</p>
+          </article>)}
+        </div>
+      </section>)}
+    </div>
   </section>
 }
 
@@ -778,6 +856,7 @@ export interface WorkbenchOfficialAreaEditorSetV1 {
   readonly files: (owner: AreaProps) => ReactNode
   readonly terminal: (owner: AreaProps) => ReactNode
   readonly browser: (owner: AreaProps) => ReactNode
+  readonly standaloneBrowser: (owner: AreaProps) => ReactNode
   readonly documentPreview: (owner: AreaProps) => ReactNode
   readonly start: (owner: AreaProps) => ReactNode
   readonly conversation: (owner: AreaProps) => ReactNode
@@ -786,6 +865,7 @@ export interface WorkbenchOfficialAreaEditorSetV1 {
   readonly plan: (owner: AreaProps) => ReactNode
   readonly scheduleTask: (owner: AreaProps) => ReactNode
   readonly guide: (owner: AreaProps) => ReactNode
+  readonly help: (owner: AreaProps) => ReactNode
   readonly subagentChat: (owner: AreaProps) => ReactNode
 }
 
@@ -801,6 +881,8 @@ export function createWorkbenchOfficialAreaEditors(ctx: Context): WorkbenchOffic
       entryKey={NATIVE_TAB_ENTRY_KEYS.terminal}
       fallback={<TerminalEditor owner={owner} ctx={ctx} />}
     />,
+    standaloneBrowser: owner => <BrowserEditor owner={owner} standalone />,
+    help: () => <WorkbenchHelpEditor />,
     browser: owner => <NativeSidebarAreaEditor
       key={`${owner.instanceId}:${owner.sessionId}:${owner.runtimeIdentity ? owner.bindingGeneration : owner.areaClaim}`}
       owner={owner}

@@ -1,7 +1,7 @@
 import { defaultWorkbenchTranslate } from '../foundation/workbench-locale.ts'
 import type { WorkbenchMessageKey } from '../foundation/workbench-messages.ts'
 import type { ISessions, SessionReference, SessionSnapshot, SessionEventWindow } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {

@@ -1,4 +1,4 @@
-// DSH 0.2.2-rc.3 upstream commit: ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c
+// DSH 0.2.3-alpha.3 upstream commit: 841f76d3c51966375ebed9b25512ebce4ac02079
 // Drop-in variant for a Workbench Area editor that follows one exact Session.
 // Copy this file over client.js after updating package.json and cordis.patch.yml.
 window.__ModuleLoader__.load({
@@ -44,8 +44,8 @@ window.__ModuleLoader__.load({
       moduleId: 'workbench.editor-example',
       apiVersion: 1,
       editorIds: ['workbench.example'],
-      coreCompatibility: '>=0.1.1 <0.1.3',
-      dshGeneration: '0.2.2-rc.3',
+      coreCompatibility: '0.1.3-dsh-alpha.3.1',
+      dshGeneration: '0.2.3-alpha.3',
     }
 
     return {

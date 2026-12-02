@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "kind": "dsh-bay-dependency-map",
   "product": "DSH Bay",
-  "candidate": "0.1.1",
-  "dshGeneration": "0.2.2-rc.3",
-  "upstreamCommit": "ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c",
+  "candidate": "0.1.3-dsh-alpha.3.1",
+  "dshGeneration": "0.2.3-alpha.3",
+  "upstreamCommit": "841f76d3c51966375ebed9b25512ebce4ac02079",
   "purpose": "Record direct declarations, host-provided DSH closure, upstream package paths, source mirrors, resource identities and verification entry points for recurring local diff and npm drift scans.",
   "manifestFiles": [
     "package.json",
@@ -50,7 +50,7 @@
         "package.json#devDependencies",
         "packages/workbench-core/package.json#peerDependencies"
       ],
-      "versionPolicy": "root build pins 0.2.2-rc.3; Core peers use >=0.2.2-rc.3 <0.2.3",
+      "versionPolicy": "root build and Core peers pin 0.2.3-alpha.3",
       "side": "host-and-client",
       "impact": "P0",
       "moduleScopes": [
@@ -99,6 +99,7 @@
         "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-session-status",
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-sidebar-right",
@@ -360,7 +361,7 @@
         "@deepseek-ai/dsh-compaction-basic",
         "@deepseek-ai/dsh-compaction-tool-result-pruner",
         "@deepseek-ai/dsh-time-context",
-        "@deepseek-ai/dsh-tool-executor-ptc",
+        "@deepseek-ai/dsh-tool-registry-ptc",
         "@deepseek-ai/dsh-tool-subagent",
         "@deepseek-ai/dsh-tool-subagent-control"
       ],

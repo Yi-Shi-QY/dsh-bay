@@ -121,6 +121,15 @@ export interface WorkbenchPromptAcceptedV1 {
  */
 export type PresetOffer = (workbenchId: string, presetId: string, guest: boolean) => boolean
 
+const OWNER_WORKBENCH_ROUTES = new Set([
+  '/api/workbench/directory/v1', '/api/workbench/bay-agent', '/api/workbench/bay-agent/draft', '/api/workbench/access/v1',
+  '/api/workbench/complete/v5', '/api/workbench/complete/v5/upload', '/api/workbench/complete/v5/download',
+])
+
+export function isWorkbenchOwnerRoute(pathname: string): boolean {
+  return OWNER_WORKBENCH_ROUTES.has(pathname)
+}
+
 export function createGuestNativeTransport(ctx: Context, access: HostWorkbenchAccess) {
   const connection = ctx.get('connection', false), gateway = ctx.get('typertGateway', false), remoteAccess = ctx.get('remoteAccess', false)
   if (!connection || !gateway || !remoteAccess) return undefined
@@ -493,6 +502,13 @@ export function createGuestNativeTransport(ctx: Context, access: HostWorkbenchAc
     })()
   }
   return {
+    async handleOwnerWorkbenchHttp(request: Request, input: WorkbenchAccessContext): Promise<Response> {
+      const actor = current(input)
+      if (actor.actor !== 'browser-owner' || !isWorkbenchOwnerRoute(new URL(request.url).pathname)) {
+        return new Response('forbidden', { status: 403 })
+      }
+      return handler.fetch(request, peerFor(actor))
+    },
     async renderDocument(input: WorkbenchAccessContext): Promise<string> {
       const server = ctx.get('webServer', false)
       if (!server) throw failure('Host 浏览器页面服务不可用。')
@@ -594,10 +610,10 @@ export function createGuestNativeTransport(ctx: Context, access: HostWorkbenchAc
             current(input)
             if (frame.type === 'open') {
               if (streams.has(id) || streams.size >= 128 || typeof frame.endpoint !== 'string') throw failure('无效的流打开请求。')
-              authorizeFrame?.(frame.endpoint, frame.payload, 'open')
               const row = { lifetime: new AbortController(), uplink: new Uplink(), endpoint: frame.endpoint, payload: frame.payload }
               streams.set(id, row)
               try {
+                authorizeFrame?.(row.endpoint, row.payload, 'open')
                 const stream = await openStream(row.endpoint, row.payload, input, row.lifetime.signal, row.uplink)
                 for await (const value of stream) { authorizeFrame?.(row.endpoint, row.payload, 'out'); await send({ type: 'item', streamId: id, value }) }
                 await send({ type: 'end', streamId: id })

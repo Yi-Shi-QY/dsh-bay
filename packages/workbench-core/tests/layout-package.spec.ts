@@ -234,6 +234,12 @@ describe('layout-only import service and private journal', () => {
     await service.import(preview, `layout-import-${crypto.randomUUID()}`)
     expect(Object.keys(source.getSnapshot().value!.workbenches)).toHaveLength(4)
   })
+  it('requires full-package import for directory workbenches', async () => {
+    const { service, directory } = setup()
+    directory.supportsFullWorkbenchPackageImport = true
+    const preview = await service.inspect(await buildLayoutPackage(fixture()))
+    await expect(service.import(preview, 'directory-import-' + crypto.randomUUID())).rejects.toThrow('完整工作台包导入')
+  })
   it('stops export if flush fails and listing records does not write settings', async () => {
     const { service, directory, writes } = setup()
     directory.setBeforeLifecycleTransition!(async () => false)

@@ -19,6 +19,7 @@ import css from './WorkbenchSettings.module.css'
 import { WorkbenchBackgroundAiSettings } from './WorkbenchBackgroundAiSettings.tsx'
 import { WorkbenchEditorFolders, WorkbenchEditorFolderSelect } from './WorkbenchEditorFolders.tsx'
 import { editorMenuFolder, isBuiltinEditor } from './editor-menu-preferences.ts'
+import { workbenchEditorBindingRequirement, workbenchEditorOpeningMethod } from './editor-selection.ts'
 
 export interface PendingSettingsForm { save(): Promise<boolean>; discard(): void }
 export type SettingsPageProps = WorkbenchCoreSettingsSectionProps & {
@@ -66,7 +67,7 @@ export function PageIcon({ editor }: { editor: WorkbenchEditorCatalogRow }) {
 }
 export function BindingRequirement({ editor }: { editor: WorkbenchEditorCatalogRow | undefined }) {
   const { t } = useWorkbenchLocale()
-  return <span>{editor?.resourceOnly ? t('settings.binding.resource') : editor?.declaration?.requiredBinding === 'session' ? t('settings.binding.session') : editor?.declaration?.requiredBinding === 'workspace' ? t('settings.binding.workspace') : editor?.declaration?.requiredBinding === 'none' ? t('settings.binding.none') : t('settings.binding.unknown')}</span>
+  return <span>{editor?.id === 'workbench.workspace-files' ? t('settings.binding.project') : editor ? t(`settings.binding.${workbenchEditorBindingRequirement(editor)}`) : t('settings.binding.unknown')}</span>
 }
 export function LayoutDiagram({ node, editors, compact = false }: { node: WorkbenchNodeV3; editors: readonly WorkbenchEditorCatalogRow[]; compact?: boolean }): ReactNode {
   const { t } = useWorkbenchLocale()
@@ -94,7 +95,7 @@ export function WorkbenchManagementPage(props: SettingsPageProps) {
   const rows = Object.values(props.value?.workbenches ?? {})
   const openIds = props.value?.openWorkbenchIds ?? rows.filter(row => !row.archivedAt).map(row => row.workbenchId)
   const [pendingSelection, setPendingSelection] = useState<(() => void)>()
-  const pendingForm = useRef<PendingSettingsForm>()
+  const pendingForm = useRef<PendingSettingsForm>(undefined)
   const select = (id?: string) => {
     const apply = () => { setSelectedId(id); if (id) props.memory.selectedId = id; else delete props.memory.selectedId }
     if (pendingForm.current) setPendingSelection(() => apply); else apply()
@@ -107,7 +108,7 @@ export function WorkbenchManagementPage(props: SettingsPageProps) {
   const reportDirty = useCallback((form: PendingSettingsForm | undefined) => { pendingForm.current = form; props.onDirty(form) }, [props.onDirty])
   return <section className={`${css.page} ${selected ? css.pageDetail : ''}`}>
     <header className={css.pageHeader}><div><h3>{browser ? t('home.currentWorkbench') : t('settings.workbenchManagement')}</h3><p>{t('settings.closingViewsArchivingOrDeletingLayoutsDoes')}</p></div>
-      {!browser || directory?.completeRequest ? <button className={css.primaryButton} onClick={() => props.navigate({ section: 'sharing', ...(browser ? { workbenchId: context.workbenchId } : {}), shareMode: 'import' })}>{t('settings.importWorkbench')}</button> : null}</header>
+      {!browser || directory?.supportsFullWorkbenchPackageImport ? <button className={css.primaryButton} onClick={() => props.navigate({ section: 'sharing', ...(browser ? { workbenchId: context.workbenchId } : {}), shareMode: 'import' })}>{t('settings.importWorkbench')}</button> : null}</header>
     {!selected ? <>
       <label className={css.search}><IconSearchOutlineRegular aria-hidden="true" /><input type="search" aria-label={t('home.searchWorkbenches')} placeholder={t('settings.searchNamesDescriptionsOrTags')} value={query} onChange={event => { setQuery(event.target.value); props.memory.searches.workbenches = event.target.value }} /></label>
       {!browser ? <div className={css.filters} aria-label={t('settings.workbenchStatus')}>{[['all', t('home.all')], ['open', t('home.open')], ['inactive', t('home.closed')], ['archived', t('home.archived')]].map(([id, label]) => <button key={id} aria-pressed={category === id} onClick={() => { setCategory(id!); props.memory.filters.workbenches = id! }}>{label}</button>)}</div> : null}
@@ -223,7 +224,7 @@ function WorkbenchDetails(props: SettingsPageProps & { record: WorkbenchRecordV2
       return <div className={css.row} key={page.moduleInstanceId}><PageIcon editor={editor ?? { id: page.editorId, scope: page.editorScope, label: page.name }} /><div><strong>{index + 1}. {page.name}{page.active ? t('settings.current') : ''}</strong><p><BindingRequirement editor={editor} /> · {page.available ? t('tab.ready') : t('settings.thisPageCouldNotBeVerifiedInstalled')}</p><small>{page.editorId}</small></div></div>
     })}</div>)}</section>
     <section className={css.extensionsSection}><div className={css.sectionHeader}><div><h4>{t('settings.requiredExtensions')}</h4><p>{t('settings.extensionsThisWorkbenchUsesAndTheirCompatibility')}</p></div><span className={css.sectionCount}>{t('layout.packageCount', { count: inventory.plugins.length })}</span></div>{inventory.plugins.length ? <div className={css.pluginList}>{inventory.plugins.map(plugin => <div className={css.pluginRow} key={plugin.key}><span className={css.pluginStatus} data-status={plugin.status}>{plugin.status === 'available' ? '✓' : '!'}</span><div><strong>{plugin.pluginId ?? t('settings.providerPackageNotVerified')}</strong><p>{t('layout.pageCount', { count: plugin.pageCount })} · {plugin.status === 'available' ? t('settings.ready') : plugin.status === 'missing' ? t('settings.needsAttention') : t('settings.notChecked')}</p></div></div>)}</div> : <div className={css.emptyInline}>{t('settings.thisWorkbenchOnlyUsesNativeDshPages')}</div>}</section>
-    <section className={css.shareSection}><div className={css.sectionHeader}><div><h4>{t('home.sharingAndTransfer')}</h4><p>{t('settings.aFullWorkbenchPackageIncludesRootFiles')}</p></div></div><div className={css.shareActions}><button className={css.primaryButton} disabled={!writable} onClick={() => props.navigate({ section: 'sharing', workbenchId: record.workbenchId, shareMode: 'export' })}><IconShareOutlineMedium size={16} /> {t('settings.openSharingWizard')}</button>{directory?.completeRequest ? <button className={css.secondaryButton} disabled={!writable} onClick={() => props.navigate({ section: 'sharing', workbenchId: record.workbenchId, shareMode: 'export' })}>{t('settings.fullPackageAndTransferProgress')}</button> : null}<details><summary>{t('settings.compatibilityAndDiagnostics')}</summary><p>{t('settings.rawConfigurationContainsLocalBindingsUseIt')}</p><button className={css.secondaryButton} onClick={() => downloadSettingsFile(`${record.name}-诊断.json`, JSON.stringify(record, null, 2), 'application/json')}>{t('settings.exportRawDiagnosticConfiguration')}</button></details></div></section>
+    <section className={css.shareSection}><div className={css.sectionHeader}><div><h4>{t('home.sharingAndTransfer')}</h4><p>{t('settings.aFullWorkbenchPackageIncludesRootFiles')}</p></div></div><div className={css.shareActions}><button className={css.primaryButton} disabled={!writable} onClick={() => props.navigate({ section: 'sharing', workbenchId: record.workbenchId, shareMode: 'export' })}><IconShareOutlineMedium size={16} /> {t('settings.openSharingWizard')}</button>{directory?.supportsFullWorkbenchPackageImport ? <button className={css.secondaryButton} disabled={!writable} onClick={() => props.navigate({ section: 'sharing', workbenchId: record.workbenchId, shareMode: 'export' })}>{t('settings.fullPackageAndTransferProgress')}</button> : null}<details><summary>{t('settings.compatibilityAndDiagnostics')}</summary><p>{t('settings.rawConfigurationContainsLocalBindingsUseIt')}</p><button className={css.secondaryButton} onClick={() => downloadSettingsFile(`${record.name}-诊断.json`, JSON.stringify(record, null, 2), 'application/json')}>{t('settings.exportRawDiagnosticConfiguration')}</button></details></div></section>
     {global ? <section className={css.danger}><h4>{t('settings.dangerZone')}</h4><p>{t('settings.permanentlyDeletesTheLayoutButKeepsDsh')}</p>
       {confirmDelete ? <div className={css.actions}><button className={css.dangerButton} disabled={!writable || action.states.delete?.busy} onClick={() => mutate('delete', async () => { const result = await directory?.remove(record.workbenchId); if (result?.status === 'committed') props.onRemoved(); return result })}>{t('settings.deleteNamed', { name: record.name })}</button><button className={css.secondaryButton} onClick={() => setConfirmDelete(false)}>{t('action.cancel')}</button></div>
         : <button className={css.dangerButton} disabled={!writable || !directory} onClick={() => setConfirmDelete(true)}>{t('settings.permanentlyDeleteLayout')}</button>}{action.feedback('delete')}</section> : null}
@@ -282,19 +283,20 @@ function InnerPageSettingsCard({ editor, props }: { editor: WorkbenchEditorCatal
   const browser = props.settingsContext?.mode === 'browser-workbench'
   const actions = useSettingsAction()
   const builtin = isBuiltinEditor(editor.id)
+  const openingMethod = workbenchEditorOpeningMethod(editor)
   const label = workbenchPageTitle(t, editor.id, editor.label)
   return <article className={css.catalogCard} data-page-kind={builtin ? 'builtin' : 'extension'}>
     <div className={css.catalogCardHeader}><PageIcon editor={editor} /><div className={css.catalogIdentity}>
-      <strong>{label}</strong><p><BindingRequirement editor={editor} /></p>
+      <strong>{label}</strong><p>{t('settings.context.label')}: <BindingRequirement editor={editor} /></p>
     </div><span className={css.catalogStatus}>{t('settings.ready')}</span></div>
-    <p className={css.catalogMeta}>{builtin ? t('settings.builtInNativeDsh') : t('settings.registeredPage')}</p>
-    {!browser && !editor.resourceOnly ? <div className={css.cardSwitchRow}><span>{t('settings.showInAddPage')}</span>
+    <p className={css.catalogMeta}>{builtin ? t('page.builtin') : t('settings.registeredPage')} · {t('settings.entry.label')}: {t(`settings.entry.${openingMethod}`)}</p>
+    {!browser && openingMethod === 'manual' ? <div className={css.cardSwitchRow}><span>{t('settings.showInAddPage')}</span>
       <SettingsSwitch label={t('settings.show') + label + t('settings.inAddPage')} checked={!props.value?.globalHiddenEditorIds?.includes(editor.id)}
         disabled={actions.states.entry?.busy || !props.workbenchDirectory?.setGlobalEditorVisible}
         onChange={visible => void actions.run('entry', () => props.workbenchDirectory!.setGlobalEditorVisible!(editor.id, visible))} />
     </div> : null}
     {actions.feedback('entry')}
-    {!browser && !builtin && !editor.resourceOnly ? <WorkbenchEditorFolderSelect editorId={editor.id} label={editor.label} preferences={props.value?.editorMenu} directory={props.workbenchDirectory} writable={props.settingsWritable === true} /> : null}
+    {!browser && !builtin && openingMethod === 'manual' ? <WorkbenchEditorFolderSelect editorId={editor.id} label={editor.label} preferences={props.value?.editorMenu} directory={props.workbenchDirectory} writable={props.settingsWritable === true} /> : null}
     <details className={css.cardDetails}><summary>{t('settings.purposeAndDeclarationDetails')}</summary><p>{workbenchPageTitle(t, editor.id, editor.declaration?.label ?? editor.label)}</p>
       <p>{t('settings.pageId')}{editor.id}</p><p>{t('settings.stateSharing')}{editor.portability?.exportState ? t('settings.portableThroughTheDeclaredHandler') : t('settings.sharePageReferenceOnly')}</p>
     </details>

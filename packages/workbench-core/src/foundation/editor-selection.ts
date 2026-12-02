@@ -64,11 +64,17 @@ const RESOURCE_ONLY_EDITOR_IDS = new Set([
   'workbench.subagent-chat',
 ])
 
+export function workbenchEditorOpeningMethod(editor: WorkbenchEditorCatalogRow): 'manual' | 'contextual' | 'resource' {
+  if (editor.resourceOnly || RESOURCE_ONLY_EDITOR_IDS.has(editor.id)) return 'resource'
+  if (editor.scope === 'session' && (editor.id === 'workbench.browser' || editor.id === 'workbench.guide')) return 'contextual'
+  return 'manual'
+}
+
 /** Menu availability is a live registration plus this Workbench's visibility preference. */
 export function selectableWorkbenchEditors(editors: readonly WorkbenchEditorCatalogRow[], hidden: readonly string[] = []): readonly WorkbenchEditorCatalogRow[] {
   const hasRootConversationStart = editors.some(editor =>
     editor.id === 'workbench.conversation.start' && editor.scope === 'root')
-  return editors.filter(editor => !editor.resourceOnly && !RESOURCE_ONLY_EDITOR_IDS.has(editor.id) && !hidden.includes(editor.id)
+  return editors.filter(editor => workbenchEditorOpeningMethod(editor) === 'manual' && !hidden.includes(editor.id)
     // The prepared Start renderer is also registered in the Session scope so
     // a bound Start module can keep the native Composer alive. It is a runtime
     // carrier, not a second menu action; the root declaration remains the one

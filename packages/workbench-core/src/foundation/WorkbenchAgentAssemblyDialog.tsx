@@ -138,7 +138,7 @@ function sessionOf(value: unknown): AgentAssemblySessionUseV1[] {
 
 export function WorkbenchAgentAssemblyDialog({ workbenchId, workbenchName, gateway, editors = [], client: providedClient, onClose, returnFocusRef }: {
   workbenchId: string; workbenchName: string; gateway: WorkbenchToolGatewayV1
-  editors?: readonly WorkbenchEditorCatalogRow[]; client?: AgentAssemblyClientV1; onClose: () => void; returnFocusRef?: RefObject<HTMLElement>
+  editors?: readonly WorkbenchEditorCatalogRow[]; client?: AgentAssemblyClientV1; onClose: () => void; returnFocusRef?: RefObject<HTMLElement | null>
 }) {
   const { t } = useWorkbenchLocale()
   const client = useMemo(() => providedClient ?? createAgentAssemblyClient(), [providedClient])

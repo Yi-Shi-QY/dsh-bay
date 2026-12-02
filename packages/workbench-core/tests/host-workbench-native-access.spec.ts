@@ -4,6 +4,9 @@ import { RemoteAccessService } from '@deepseek-ai/dsh-api-remote-access'
 import { mkdtemp, rm, mkdir, writeFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { WebSocket } from 'ws'
 import { HostWorkbenchDirectory } from '../src/host-workbench-directory.ts'
 import { HostWorkbenchAccess } from '../src/host-workbench-access.ts'
 import { SHARED_CONTROL_GRANT } from '../src/workbench-access-contract.ts'
@@ -85,6 +88,40 @@ it('forwards waterfall answers ($events/result) from browser owners to the nativ
   const answer = { clientId: 'client', eventId: 'event', outcome: { kind: 'result', value: { answers: [] } } }
   expect(await f.http('$events/result', answer, owner)).toEqual({ kind: 'owner' })
   expect(await f.http('$other/result', answer, owner)).toMatchObject({ result: { ok: false } })
+})
+
+it('keeps the browser boot stream alive when a parallel stream is denied before attach', async () => {
+  const fixtureState = await fixture()
+  fixtureState.access.registerOwner('browser', 'one', () => true)
+  const owner = fixtureState.access.getContext('browser')
+  const server = createServer()
+  cleanup.push(() => new Promise<void>(resolve => server.close(() => resolve())))
+  server.on('upgrade', (request, socket, head) => {
+    fixtureState.transport.handleUpgrade(request, socket, head, owner, (endpoint, _payload, phase) => {
+      if (endpoint === 'account/watch' && phase === 'open') throw new Error('Page has not attached')
+    })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address() as { port: number }
+  const client = new WebSocket(`ws://127.0.0.1:${address.port}/api/remote.mux`)
+  cleanup.push(() => { client.terminate() })
+  await once(client, 'open')
+  const result = new Promise<unknown[]>((resolve, reject) => {
+    const frames: unknown[] = []
+    client.once('close', code => reject(new Error(`Browser mux closed with ${code}`)))
+    client.on('message', bytes => {
+      frames.push(JSON.parse(bytes.toString()))
+      if (frames.length === 3) resolve(frames)
+    })
+  })
+  client.send(JSON.stringify({ type: 'open', streamId: 'denied', endpoint: 'account/watch', payload: {} }))
+  client.send(JSON.stringify({ type: 'open', streamId: 'boot', endpoint: '$events', payload: {} }))
+  expect(await result).toEqual([
+    { type: 'error', streamId: 'denied', error: { code: 'test', message: 'Page has not attached', details: {} } },
+    { type: 'item', streamId: 'boot', value: { type: 'ready', host: { home: '' } } },
+    { type: 'end', streamId: 'boot' },
+  ])
 })
 
 it('rejects foreign attachments even when a caller knows their native reference', async () => {

@@ -4,19 +4,15 @@
 
 ## 开发环境
 
-- Node.js `>=24.9.0`
+- Node.js `^24.22.3 || >=26.13.1`
 - pnpm `11.28.5`
-- DSH `0.2.2-rc.2` 或兼容范围内的版本
+- DSH `0.2.3-alpha.3`（当前候选版精确锁定）
 
 安装依赖后，在提交前运行：
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
-pnpm check:dsh-dependencies
-pnpm check:compat
-pnpm test
-pnpm typecheck
-pnpm build
+pnpm verify
 ```
 
 ## 贡献原则
@@ -24,7 +20,7 @@ pnpm build
 - 说明用户可见的行为变化、数据边界和兼容影响。
 - 涉及来源镜像、权限、局域网、导入导出或发布制品时，补充验证证据。
 - 不提交 API key、DSH credentials、Session transcript、绝对本地路径或私有 artifact 地址。
-- 修改上游 RC2 镜像时，保留来源索引和适配记录，不直接覆盖来源文件来隐藏差异。
+- 修改上游来源镜像或对应适配时，保留来源索引和适配记录。历史 RC2 镜像不是当前运行时的兼容声明。
 - 新增模板时，附带最小使用场景和验收步骤。
 
 ## Pull Request

@@ -1130,7 +1130,7 @@ export const workbenchUiMessages = {
   'editor.guestAccess': ["访客可用范围", "Guest access"],
   'editor.menuFolders': ["菜单分类文件夹", "Menu folders"],
   'editor.customFolders': ["个自定义分类", " custom folders"],
-  'editor.nativePagesAreGroupedUnderBuiltIn': ["官方内页统一收在“官方内置”。在下方扩展卡片中选择分类，区域与浮动工作区的菜单同步生效。", "Native pages are grouped under Built-in. Assign extensions to folders below to organize both area and floating menus."],
+  'editor.nativePagesAreGroupedUnderBuiltIn': ["官方内页按用途分组。在下方扩展卡片中选择分类，区域与浮动工作区的菜单同步生效。", "Built-in pages are grouped by purpose. Assign extensions to folders below to organize both area and floating menus."],
   'editor.newFolderName': ["新分类名称", "New folder name"],
   'editor.eGDeveloperToolsOrContentCreation': ["例如：开发工具、内容创作", "e.g. Developer tools or Content creation"],
   'editor.newFolder': ["新建分类", "New folder"],

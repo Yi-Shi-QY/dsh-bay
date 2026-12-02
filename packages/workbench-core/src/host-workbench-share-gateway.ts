@@ -4,6 +4,7 @@ import type { Duplex } from 'node:stream'
 import { createHash } from 'node:crypto'
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
+import { exchangeWorkbenchHostCookie } from './host-workbench-browser-auth.ts'
 import { once } from 'node:events'
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
 import type { HostWorkbenchAccess } from './host-workbench-access.ts'
@@ -292,10 +293,9 @@ export async function createWorkbenchShareGateway(options: WorkbenchShareGateway
     try {
       const prepared = await options.prepareView(session.workbenchId)
       const preparedUrl = new URL(prepared.url)
-      const document = await requestUpstream(preparedUrl, { method: 'GET', headers: {} } as IncomingMessage, '', Buffer.alloc(0), true)
-      const setCookie = document.response.headers['set-cookie']
-      const ownerCookie = Array.isArray(setCookie) ? setCookie.map(value => value.split(';', 1)[0]).join('; ') : ''
-      if (ownerCookie === '') throw new Error('workbench-share-upstream-auth-cookie-missing')
+      const { documentUrl, cookie: ownerCookie } = await exchangeWorkbenchHostCookie(preparedUrl, upstream)
+      const document = await requestUpstream(documentUrl, { method: 'GET', headers: {} } as IncomingMessage, ownerCookie, Buffer.alloc(0), true)
+      const documentHtml = documentText(document.response, document.body)
       const ticket = preparedUrl.searchParams.get('workbench')
       if (ticket === null) throw new Error('workbench-share-native-ticket-missing')
       const redeemed = await options.redeemView(ticket)
@@ -316,7 +316,7 @@ export async function createWorkbenchShareGateway(options: WorkbenchShareGateway
         created.lease.nativeView = { windowId: randomUUID(), closeToken: token }
       }
       created.lease.ownerCookie = ownerCookie
-      return { lease: created.lease, view: leaseNativeView(created.lease)!, ownerCookie, documentHtml: documentText(document.response, document.body) }
+      return { lease: created.lease, view: leaseNativeView(created.lease)!, ownerCookie, documentHtml }
     } catch (error) {
       if (ownsLease) sessions.removeLease(created.lease)
       throw error
@@ -563,6 +563,7 @@ export async function createWorkbenchShareGateway(options: WorkbenchShareGateway
   }
 
   server.on('upgrade', (request, clientSocket, head) => {
+    clientSocket.on('error', () => clientSocket.destroy())
     const requestUrl = new URL(request.url ?? '/', `http://${host}:${String(gateway.port)}`)
     if (request.headers.host !== requestUrl.host || request.headers.origin !== undefined && request.headers.origin !== requestUrl.origin) { clientSocket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return }
     const rawCookie = cookieValue(request)

@@ -4,7 +4,7 @@ import { WORKBENCH_CORE_VERSION } from './release-compatibility.ts'
 export const WORKBENCH_CORE_MANIFEST = {
   moduleId: 'workbench.core', kind: 'official-builtin' as const, delivery: 'core-bundled' as const, version: WORKBENCH_CORE_VERSION, coreCompatibility: WORKBENCH_CORE_VERSION,
   provides: {
-    editorIds: ['workbench.workspace-files', 'workbench.terminal', 'workbench.browser', 'workbench.document-preview', 'workbench.conversation.start', 'workbench.conversation', 'workbench.agent-trajectory', 'workbench.changes-review', 'workbench.plan', 'workbench.schedule-task', 'workbench.guide', 'workbench.subagent-chat'],
+    editorIds: ['workbench.workspace-files', 'workbench.terminal', 'workbench.browser', 'workbench.browser.standalone', 'workbench.document-preview', 'workbench.conversation.start', 'workbench.conversation', 'workbench.agent-trajectory', 'workbench.changes-review', 'workbench.plan', 'workbench.schedule-task', 'workbench.guide', 'workbench.help', 'workbench.subagent-chat'],
     surfaces: [
       'workbench.core',
       'workbench.mode',

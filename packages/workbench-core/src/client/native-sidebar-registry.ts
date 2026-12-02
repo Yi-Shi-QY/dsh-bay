@@ -15,7 +15,7 @@ export interface WorkbenchNativeSidebarDefinition {
   /** Resource-only types are opened by a native body and stay out of menus. */
   readonly resourceOnly?: boolean
   /** Whether the native body can be projected into an Area today. */
-  readonly projection: 'ready' | 'resource-pending' | 'unsupported'
+  readonly projection: 'ready' | 'transient' | 'resource-pending' | 'unsupported'
   /** DSH resource identity patterns required before opening this body. */
   readonly resourcePatterns?: readonly string[]
   /** DSH lifecycle surface that the adapter must preserve. */
@@ -62,6 +62,15 @@ export const WORKBENCH_NATIVE_SIDEBAR_DEFINITIONS: readonly WorkbenchNativeSideb
     resourcePatterns: ['dsh-resource://file/**'],
     lifecycleContract: ['occurrence', 'store', 'children', 'resource'],
     fallback: 'unavailable',
+  },
+  {
+    kind: 'compaction-summary',
+    entryKey: '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/compaction',
+    label: 'Compaction summary',
+    resourceOnly: true,
+    projection: 'transient',
+    lifecycleContract: ['occurrence', 'resource'],
+    fallback: 'none',
   },
   {
     kind: 'changes-review',

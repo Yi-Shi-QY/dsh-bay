@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ISessions, SessionEventWindow, SessionReference, SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { createConversationTabStatusSource } from '../src/client/conversation-tab-status.ts'
 
@@ -40,7 +40,7 @@ function fixture(initial: SessionEventWindow['entries'] = [], patch: Partial<Ses
     const prev = events.getSnapshot()
     events.set({ revision: prev.revision + 1, hasMore: false, entries: kind === 'replace' ? entries : kind === 'prepend' ? [...entries, ...prev.entries] : [...prev.entries, ...entries], change: { kind, entries } })
   }
-  const pending = (kind?: string, completionUnread = false) => interactions.set(new Map([[id, { running: true, completionUnread, ...(kind ? { pendingInteraction: { kind, key: 'request', sessionId: id } } : {}) }]]) as SessionStatusSnapshot)
+  const pending = (kind?: string, completionUnread = false) => interactions.set(new Map([[id, { running: true, completionUnread, completionFailed: false, pendingInteraction: kind ? { kind, key: 'request', sessionId: id } : undefined }]]) as SessionStatusSnapshot)
   return { source, session, events, inbox, interactions, generation, retain, release, watch, read, update, journal, pending, readyFailure: () => rejectReady, rejectReady: () => rejectReady(new Error('open failed')) }
 }
 

@@ -75,7 +75,7 @@ describe('Empty Area launch surface', () => {
       { id: 'workbench.conversation.start', scope: 'root', label: '新建对话' },
       { id: 'workbench.agent-trajectory', scope: 'session', label: '轨迹分析' }]} preferences={preferences} mode="add" onSelect={onSelect} />
     const view = render(content)
-    const official = within(view.getByRole('group', { name: '官方内置' }))
+    const official = within(view.getByRole('group', { name: '对话与 Agent' }))
     expect(official.getByRole('menuitem', { name: '添加为标签 对话' })).toBeTruthy()
     expect(official.getByRole('menuitem', { name: '添加为标签 新建对话' })).toBeTruthy()
     expect(official.getByRole('menuitem', { name: '添加为标签 轨迹分析' })).toBeTruthy()

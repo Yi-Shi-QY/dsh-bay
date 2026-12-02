@@ -24,7 +24,7 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/clie
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type {} from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -36,7 +36,6 @@ import { createAreaSessionCreator } from '../client/session-placement.ts'
 import { getWorkbenchClientSessions } from '../client/session-service.ts'
 import { createWorkbenchSettingsScope, type SettingsScope } from '../client/workbench-settings-contracts.ts'
 import { createFileWorkbenchSettings } from '../client/file-workbench-settings.ts'
-import { createWorkbenchCompleteClient } from '../client/workbench-complete.ts'
 import type { WorkbenchEditorCatalog, WorkbenchEditorCatalogRow } from './catalog.ts'
 import { decodeWorkbenchSettingsV4, type WorkbenchSettingsV4 } from './persistence.ts'
 import { createProjectNeutralFrameSettings, type WorkbenchDirectoryContextPatch } from './frame-settings-adapter.ts'
@@ -93,7 +92,7 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 }
 
 export const inject = [
-  'connection', 'slots', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession', 'configForms', 'modules', 'locale', 'conversation',
+  'connection', 'slots', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus', 'configForms', 'modules', 'locale', 'conversation',
   'remote', 'remote.session', 'remote.settings', 'remote.agentPresets', 'remote.pluginInventory', 'remote.pluginManager', 'remote.workspaceFiles', 'webTerminals', 'sidebarRight', 'sidebarRightTabs', 'shortcuts', 'resources', 'contextMenus', 'theme', 'uiConversation', 'cordisInspect',
 ] as const
 
@@ -160,7 +159,7 @@ export function applyWorkbenchCoreFoundation(
   modeController: WorkbenchModeControllerV1 = createWorkbenchModeController(),
   moduleManager?: WorkbenchModuleManagerV1,
   runtime?: WorkbenchCoreRuntimeV1,
-): { ready: () => Promise<void>; flush: () => Promise<boolean>; runtimeMetrics: { getSnapshot(): WorkbenchRuntimeMetricsSnapshotV1 }; floatingRuntime: ReturnType<typeof createFloatingWorkspaceRuntime>; bayAgent?: BayAgentControllerV1 } {
+): { ready: () => Promise<void>; startExtensionInventory: () => void; flush: () => Promise<boolean>; runtimeMetrics: { getSnapshot(): WorkbenchRuntimeMetricsSnapshotV1 }; floatingRuntime: ReturnType<typeof createFloatingWorkspaceRuntime>; bayAgent?: BayAgentControllerV1 } {
   const runtimeMetrics = createWorkbenchRuntimeMetrics()
   const floatingRuntime = createFloatingWorkspaceRuntime()
   // RC3 exposes the client Session controller through the Cordis service
@@ -338,7 +337,7 @@ export function applyWorkbenchCoreFoundation(
   directory.pickParentDirectory = async () => (await ctx.uiWorkspace.pickDirectory()) ?? undefined
   if (windowView === undefined) directory.checkCreateLocation = (parentPath, folderName) => fileSettings.request({ action: 'create-preflight', parentPath, folderName })
   directory.memoryRequest = fileSettings.request
-  directory.completeRequest = createWorkbenchCompleteClient().request
+  directory.supportsFullWorkbenchPackageImport = true
   directory.getAreaProjects = id => settings.getSnapshot().value?.workbenches[id]?.areaProjects ?? {}
   directory.getProjects = id => settings.getSnapshot().value?.workbenches[id]?.projects ?? {}
   directory.getProjectSessions = (id, projectId) => Object.values(settings.getSnapshot().value?.workbenches[id]?.sessionCatalog ?? {}).filter(entry => entry.projectId === projectId)
@@ -387,10 +386,12 @@ export function applyWorkbenchCoreFoundation(
       'workbench.workspace-files', 'workbench.document-preview', 'workbench.browser',
       'workbench.terminal', 'workbench.plan', 'workbench.changes-review',
       'workbench.subagent-chat', 'workbench.schedule-task', 'workbench.guide',
+      'workbench.browser.standalone', 'workbench.help',
     ],
     coreVersion: WORKBENCH_CORE_VERSION,
     dshGeneration: WORKBENCH_DSH_GENERATION,
-    readDshInventory: readWorkbenchCollaborationPageMarker()?.role === 'participant'
+    deferInventory: windowView !== undefined && !collaborationPage,
+    readDshInventory: collaborationMarker?.role === 'participant'
       ? async () => {
         const response = await workbenchFetch('/api/workbench/directory/v1', {
           method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
@@ -769,6 +770,7 @@ export function applyWorkbenchCoreFoundation(
     floatingRuntime,
     bayAgent,
     ready: async () => { await fileSettings.refresh(); if (settings.getSnapshot().status !== 'ready') throw new Error('工作台目录快照尚未就绪。') },
+    startExtensionInventory: extensionRegistry.startInventory,
     flush: () => directory.flushBeforeLifecycleTransition!(),
     runtimeMetrics: Object.freeze({ getSnapshot: runtimeMetrics.getSnapshot }),
   }

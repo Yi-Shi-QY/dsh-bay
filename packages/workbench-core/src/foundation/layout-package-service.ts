@@ -41,7 +41,7 @@ export function createWorkbenchLayoutPackageService(options: {
     inspect,
     history: () => options.canImport() ? options.journal.list() : Promise.resolve([]),
     import(preview, transactionId, bindings = {}) {
-      if (options.directory.completeRequest) return Promise.reject(new Error('目录型工作台请使用完整工作台包 V5 导入。布局模板只分享内页结构，不含项目目录或历史。'))
+      if (options.directory.supportsFullWorkbenchPackageImport) return Promise.reject(new Error('目录型工作台请使用完整工作台包导入。布局模板只分享内页结构，不含项目目录或历史。'))
       if (!options.canImport()) return Promise.reject(new Error('请在 DSH 桌面端导入工作台。'))
       if (!verified.has(preview)) return Promise.reject(new Error('请先校验分享包。'))
       const existing = pending.get(transactionId)

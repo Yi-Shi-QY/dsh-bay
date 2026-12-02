@@ -145,13 +145,6 @@ export interface UiWorkspace {
   whenAccess(workspaceId: WorkspaceId, action: RemoteEndpoint, callback: () => AccessEffect): () => void
 }
 
-declare module '@deepseek-ai/cordis' {
-  interface Context {
-    /** Cross-Controller Workspace navigation and directory UI capability. */
-    uiWorkspace: UiWorkspace
-  }
-}
-
 /** Structured directory failure exposed to directory UI consumers. */
 export class DirectoryBrowseError extends Error {
   override readonly name = 'DirectoryBrowseError'

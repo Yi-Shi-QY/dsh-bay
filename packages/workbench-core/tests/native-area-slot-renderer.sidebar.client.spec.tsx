@@ -587,11 +587,11 @@ describe('Workbench Area-local native sidebar adapter', () => {
     })
     render(renderer.render('conversation.view', {}, { entryKey: '@deepseek-ai/dsh-client-ui-chat' }))
     fireEvent.click(screen.getByRole('button', { name: 'Open result' }))
-    expect(onOpenResource).toHaveBeenCalledWith('dsh-resource://file/session/session-a/src/result.ts', { params: { line: 18 } }, { sessionId: 'session-a' })
+    expect(onOpenResource).toHaveBeenCalledWith('dsh-resource://file/session/session-a//workspace/src/result.ts', { params: { line: 18 } }, { sessionId: 'session-a' })
     expect(openNativeTab).toHaveBeenCalledWith('documentpreview', {
       params: { line: 18 },
-      nativeContentId: 'dsh-resource://file/session/session-a/src/result.ts',
-      resourceAddress: 'dsh-resource://file/session/session-a/src/result.ts',
+      nativeContentId: 'dsh-resource://file/session/session-a//workspace/src/result.ts',
+      resourceAddress: 'dsh-resource://file/session/session-a//workspace/src/result.ts',
     })
     expect(originalOpenFile).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Open link' }))
@@ -643,13 +643,13 @@ describe('Workbench Area-local native sidebar adapter', () => {
     render(renderer.render('conversation.view', {}))
     fireEvent.click(screen.getByRole('button', { name: 'Open rc2 result' }))
     expect(onOpenResource).toHaveBeenCalledWith(
-      'dsh-resource://file/session/session-a/src/rc2-result.ts',
+      'dsh-resource://file/session/session-a//workspace/src/rc2-result.ts',
       undefined,
       { sessionId: 'session-a' },
     )
     expect(openNativeTab).toHaveBeenCalledWith('documentpreview', {
-      nativeContentId: 'dsh-resource://file/session/session-a/src/rc2-result.ts',
-      resourceAddress: 'dsh-resource://file/session/session-a/src/rc2-result.ts',
+      nativeContentId: 'dsh-resource://file/session/session-a//workspace/src/rc2-result.ts',
+      resourceAddress: 'dsh-resource://file/session/session-a//workspace/src/rc2-result.ts',
     })
     expect(originalOpenFile).not.toHaveBeenCalled()
     renderer.dispose()

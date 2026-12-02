@@ -17,6 +17,8 @@ import { createSlotRenderer, renderFactoryRoot } from '../foundation/renderer/sc
 import { SlotAssemblyError } from '../foundation/renderer/errors.ts'
 import { isDeferredOfficialMoreRegistration } from './workbench-more-policy.ts'
 import { getWorkbenchClientSessions } from './session-service.ts'
+import { createWorkbenchCompactionPreview, WorkbenchCompactionPreview, workbenchCompactionEntryKey } from './native-compaction-preview.tsx'
+import { translateWorkbenchMessage } from '../foundation/workbench-locale.ts'
 import type {
   HocRenderOpts, RenderOpts, SlotRendererHost, SlotScope, SlotSpec, StandardSourceBinding, StoredEntry, StoredFactory, StoreInstanceLike,
 } from '@deepseek-ai/dsh-client-ui-slots'
@@ -138,11 +140,11 @@ export function createWorkbenchNativeAreaSlotRenderer(
   sessionId: string | undefined,
   standard: Record<string, unknown>,
   options: {
-    onSelectWorkspace?: (workspaceId: string) => void | Promise<void>
     onSelectAgentPreset?: (presetId: string) => void | Promise<void>
     /** Route the native Tool/Inspect action to the owning Workbench Area. */
     onInspectCall?: (callId: string) => void
     readInspectCallId?: () => string | undefined
+    enableCompactionPreview?: boolean
     /** Route DSH conversation resources into this Area instead of the official Sidebar. */
     onOpenResource?: (address: string, options?: Record<string, unknown>, source?: WorkbenchResourceSourceV1) => WorkbenchResourceRouteResult | boolean | void
     /** Route DSH Markdown HTTP(S) links into the same Area resource path. */
@@ -166,6 +168,7 @@ export function createWorkbenchNativeAreaSlotRenderer(
   } = {},
 ) {
   const sessions = getWorkbenchClientSessions(ctx)
+  const compaction = options.enableCompactionPreview ? createWorkbenchCompactionPreview(ctx, sessionId, options.scopeKey ?? 'conversation:' + sessionId) : undefined
   let live = true
   const adapted = new Map<StoredEntry, StoredEntry>()
   const adaptedAreaEntries = new Map<StoredEntry, StoredEntry>()
@@ -200,8 +203,6 @@ export function createWorkbenchNativeAreaSlotRenderer(
     readonly release: () => void
   }>>()
   const roots = new Map<string, SlotRendererHost>()
-  const factoryCopies = new Map<StoredFactory, StoredFactory>()
-  const factoryOrigins = new Map<StoredFactory, StoredFactory>()
 
   const routeResource = (
     address: string,
@@ -356,7 +357,7 @@ export function createWorkbenchNativeAreaSlotRenderer(
     scopeBinding: StandardSourceBinding | undefined,
     occurrence: object,
   ): StoreInstanceLike | undefined {
-    const origin = factoryOrigins.get(definition) ?? definition
+    const origin = definition
     const declaration = origin.store
     if (declaration === undefined) return undefined
     const scopeKey = factoryScopeKey(origin, scopeBinding)
@@ -400,7 +401,7 @@ export function createWorkbenchNativeAreaSlotRenderer(
   }
 
   function retainFactoryOccurrence(definition: StoredFactory, occurrence: object): () => void {
-    const origin = factoryOrigins.get(definition) ?? definition
+    const origin = definition
     if (typeof origin.store !== 'function') return () => {}
     const record = factoryRecords.get(origin)?.get(occurrence)
     if (record === undefined) return () => {}
@@ -561,6 +562,23 @@ export function createWorkbenchNativeAreaSlotRenderer(
     // to the adapter so an upstream registration-shape change cannot bypass
     // Workbench's Area-local resource routing.
     const conversationIdentity = entry.options.key ?? entry.options.id
+    if (compaction && slot === 'conversation.chat.node' && (conversationIdentity === 'compaction' || conversationIdentity === 'manual-compaction') && entry.inject) {
+      const cached = adaptedAreaEntries.get(entry)
+      if (cached) return cached
+      const inject = entry.inject
+      const value: StoredEntry = { ...copy(entry), inject: ((upstreamSessionId: SessionId, ...args: never[]) => {
+        const original = (inject as unknown as (id: SessionId, ...values: never[]) => Record<string, unknown>)(upstreamSessionId, ...args)
+        return { ...original, openCompaction: async (seq: number, signal: AbortSignal) => {
+          if (!live || signal.aborted) return null
+          const result = nativeArea.hasEntry('sidebar.right.pane.tab', workbenchCompactionEntryKey)
+            ? await compaction.open(upstreamSessionId, seq, signal)
+            : 'unavailable'
+          return result === null ? null : translateWorkbenchMessage(ctx.locale?.getSnapshot().active ?? 'zh', `compaction.preview.${result}`)
+        } }
+      }) as StoredEntry['inject'] }
+      adaptedAreaEntries.set(entry, value)
+      return value
+    }
     const isChat = slot === 'conversation.view' && (
       conversationIdentity === '@deepseek-ai/dsh-client-ui-chat' || conversationIdentity === 'chat'
     )
@@ -837,30 +855,6 @@ export function createWorkbenchNativeAreaSlotRenderer(
     adaptedAreaEntries.set(entry, value)
     return value
   }
-  const adaptedFactory = (definition: StoredFactory): StoredFactory => {
-    if (definition.name !== 'conversation.content') return definition
-    const existing = factoryCopies.get(definition)
-    if (existing !== undefined) return existing
-    const originalInject = definition.inject
-    const copy: StoredFactory = {
-      ...definition,
-      ...(originalInject === undefined ? {} : {
-        inject: ((...args: never[]) => {
-          const injected = originalInject(...args)
-          return options.onSelectWorkspace === undefined
-            ? injected
-            : {
-                ...injected,
-                selectWorkspace: (workspaceId: string) => options.onSelectWorkspace!(workspaceId),
-              }
-        }) as StoredFactory['inject'],
-      }),
-    }
-    factoryCopies.set(definition, copy)
-    factoryOrigins.set(copy, definition)
-    return copy
-  }
-
   function hostFor(slot: string): SlotRendererHost | undefined {
     const cached = roots.get(slot)
     if (cached !== undefined) return cached
@@ -943,11 +937,8 @@ export function createWorkbenchNativeAreaSlotRenderer(
       retainFactoryOccurrence,
       subscribeFactory: (name, listener) => slotApi.subscribeFactory?.(name, listener) ?? (() => {}),
       getFactoryVersion: name => slotApi.factoryVersion?.(name) ?? 0,
-      factoryOf: name => {
-        const definition = slotApi.factory?.(name)
-        return definition === undefined ? undefined : adaptedFactory(definition)
-      },
-      isFactoryLive: definition => live && (slotApi.isFactoryLive?.(factoryOrigins.get(definition) ?? definition) ?? false),
+      factoryOf: name => slotApi.factory?.(name),
+      isFactoryLive: definition => live && (slotApi.isFactoryLive?.(definition) ?? false),
       // The editor entry supplies DSH's global standard kit.  The Area scope
       // below remains the only source of Session identity.
       root: source({
@@ -964,7 +955,7 @@ export function createWorkbenchNativeAreaSlotRenderer(
     return host
   }
 
-  return {
+  const nativeArea = {
     render(slot: string, owner: object, options?: RenderOpts & Partial<HocRenderOpts>): ReactNode {
       if (!live || forbidden.has(slot)) return options?.fallback ?? null
       const host = hostFor(slot)
@@ -988,12 +979,18 @@ export function createWorkbenchNativeAreaSlotRenderer(
     hasFactorySlot(name: string, slot: string): boolean {
       return slotApi.factory?.(name)?.slots?.[slot] !== undefined
     },
+    renderCompactionPreview(visible: boolean): ReactNode {
+      return compaction && <WorkbenchCompactionPreview store={compaction} visible={visible} renderBody={(occurrence, fallback) =>
+        nativeArea.render('sidebar.right.pane.tab', {}, { entryKey: workbenchCompactionEntryKey, hookContext: occurrence, fallback })} />
+    },
     dispose() {
       if (!live) return
       live = false
+      compaction?.close()
       composerOwnership.dispose()
       clearStores()
-      roots.clear(); adapted.clear(); adaptedAreaEntries.clear(); adaptedAgentPresetEntries.clear(); denied.clear(); factoryCopies.clear(); factoryOrigins.clear()
+      roots.clear(); adapted.clear(); adaptedAreaEntries.clear(); adaptedAgentPresetEntries.clear(); denied.clear()
     },
   }
+  return nativeArea
 }

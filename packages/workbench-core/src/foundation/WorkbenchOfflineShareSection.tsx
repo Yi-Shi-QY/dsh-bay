@@ -61,7 +61,7 @@ export function WorkbenchOfflineShareSection({ workbenchDirectory, offlinePackag
     filename: string
   }>()
   const [nativeOperation, setNativeOperation] = useState<DshNativePortableBundleOperationV1>()
-  const nativePolling = useRef<{ operationId: string; promise: Promise<DshNativePortableBundleOperationV1 | undefined> }>()
+  const nativePolling = useRef<{ operationId: string; promise: Promise<DshNativePortableBundleOperationV1 | undefined> }>(undefined)
   const id = useId()
   const current = receipts.find(row => row.packageId === focusedId)
   const importedWorkbench = directory.rows.find(row => row.workbenchId === current?.workbenchId)

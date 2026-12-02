@@ -92,7 +92,7 @@ import { installWorkbenchModuleIdentityRoute } from './host-module-identity-rout
 import { installWorkbenchModuleCenterRoutes } from './host-module-center-route.ts'
 import { installWorkbenchHostDirectSourceInstallRoute } from './host-direct-source-install-route.ts'
 import { WorkbenchSettingsSchema, WORKBENCH_SETTINGS_NAMESPACE } from './host-layout-settings.ts'
-import { installWorkbenchBrowserWindowController } from './host-browser-window-controller.ts'
+import { installWorkbenchBrowserWindowController, type BrowserWindowHostContext } from './host-browser-window-controller.ts'
 import { installWorkbenchCreatorSkillProvider } from './workbench-creator-skill.ts'
 import { installWorkbenchCreatorPackageTool } from './host-workbench-creator-package.ts'
 
@@ -108,6 +108,7 @@ export const inject = ['connection', 'pluginManager', 'profileContext', 'pluginP
 interface WorkbenchCoreHostContextV1 {
   baseUrl?: string
   get?: (name: string, strict?: boolean) => unknown
+  emit?: BrowserWindowHostContext['emit']
   inject?: (names: readonly string[], callback: (child: WorkbenchCoreHostContextV1) => unknown) => unknown
   provide?: (name: string, value: unknown) => unknown
   effect?: (handler: () => (() => void) | void, key?: string) => unknown
@@ -147,6 +148,7 @@ export function apply(ctx: WorkbenchCoreHostContextV1): void {
       // Connection from the parent can return undefined in DSH Desktop even
       // though it is declared by this plugin.
       get: (name: string, strict?: boolean) => child.get?.(name, strict) ?? context.get?.(name, strict),
+      emit: child.emit?.bind(child),
       provide: (name: string, value: unknown) => context.provide?.(name, value),
     }
     const disposeRoute = installWorkbenchHostSignedCatalogInstallRoute(routeContext as never)

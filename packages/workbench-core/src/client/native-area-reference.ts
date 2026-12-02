@@ -23,10 +23,15 @@ export function retainWorkbenchArea(sessions: Pick<ISessions, 'retain'> & Partia
   sessionId: SessionId
   areaId: string
   claim: string
+  facets?: { conversation?: true }
 }) {
   if (!input.areaId || !input.claim || !input.sessionId) throw new Error('workbench-area-binding-missing')
   const abort = new AbortController()
-  const retain = (): SessionReference => sessions.retain(input.sessionId, { source: 'workbenchArea', signal: abort.signal })
+  const retain = (): SessionReference => sessions.retain(input.sessionId, {
+    source: 'workbenchArea',
+    signal: abort.signal,
+    ...(input.facets === undefined ? {} : { facets: input.facets }),
+  })
   let reference: SessionReference | undefined
   let opening: Promise<SessionReference>
   let released = false

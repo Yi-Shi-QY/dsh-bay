@@ -52,6 +52,26 @@ function snapshotStore<T>(initial: T) {
 describe('official Area editor interactions', () => {
   afterEach(() => cleanup())
 
+  it('opens the browser and guide without a conversation and does not persist navigation', () => {
+    const retain = vi.fn()
+    const editors = createWorkbenchOfficialAreaEditors({ sessions: { retain } } as never)
+    const { sessionId: _sessionId, ...unbound } = owner({ url: 'https://saved.example/secret' })
+    render(<>{editors.standaloneBrowser(unbound as never)}{editors.help(unbound as never)}</>)
+    const address = screen.getByRole('textbox', { name: '浏览器地址' }) as HTMLInputElement
+    expect(address.value).toBe('')
+    fireEvent.change(address, { target: { value: 'https://example.com/private' } })
+    fireEvent.submit(address.closest('form')!)
+    expect(screen.getByTitle('example.com').getAttribute('sandbox')).toBe('allow-scripts allow-forms')
+    expect(screen.getByRole('link', { name: /在新标签页/ }).getAttribute('href')).toBe('https://example.com/private')
+    expect(screen.queryByRole('button', { name: '关闭沙箱限制' })).toBeNull()
+    expect(screen.getByRole('heading', { name: '功能指南' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '每个工作页面，各司其职' })).toBeTruthy()
+    expect(screen.getByText('在此区域继续会话；并排区域各自保留自己的会话。')).toBeTruthy()
+    expect(screen.getAllByRole('article')).toHaveLength(14)
+    expect(unbound.setState).not.toHaveBeenCalled()
+    expect(retain).not.toHaveBeenCalled()
+  })
+
   it('matches the DSH browser history, address validation, and sandbox controls', () => {
     const setState = vi.fn()
     const browser = createWorkbenchOfficialAreaEditors({} as never).browser
@@ -260,7 +280,7 @@ describe('official Area editor interactions', () => {
     const loadingContext = { webTerminals: { ...webTerminals, view: vi.fn(() => loadingModel) } }
     const loadingTerminal = createWorkbenchOfficialAreaEditors(loadingContext as never).terminal
     render(loadingTerminal(owner() as never))
-    expect(screen.getByText('正在加载终端…')).toBeTruthy()
+    expect(screen.getByText('正在加载对话终端…')).toBeTruthy()
     expect(document.querySelector('[data-workbench-terminal-screen]')).toBeNull()
   })
 })
