@@ -1,4 +1,6 @@
 import { normalizeWorkbenchEditorSvgIcon, fallbackWorkbenchEditorSvgIcon, type WorkbenchEditorSvgIconV1 } from './workbench-editor-icons.ts'
+import type { ComponentType } from 'react'
+import type { IconProps } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   SlotPortabilityDescriptorV1,
   SlotPreviewDescriptorV1,
@@ -21,6 +23,7 @@ export interface WorkbenchEditorCatalogRow {
   icon?: string
   /** Validated 24×24 path-only SVG; takes precedence over a semantic token. */
   iconSvg?: WorkbenchEditorSvgIconV1
+  nativeIcon?: ComponentType<IconProps>
   /** Human-facing menu group. Unknown/third-party editors fall back to 扩展. */
   category?: string
   /** Stable category order; lower values are shown first. */
@@ -39,11 +42,16 @@ export interface WorkbenchEditorCatalogRow {
   declaration?: WorkbenchEditorDeclarationV1
   /** Untrusted self-description, accepted only after DSH package mapping and Core consent. */
   extension?: WorkbenchExtensionDeclarationV1
+  sidebarProjection?: {
+    readonly definition: { readonly id: string; readonly kind: string }
+    accepts(address: string, explicit?: boolean): boolean
+  }
 }
 
 /** Stable icon and category metadata used by the Area editor picker. */
 export interface WorkbenchEditorPresentation {
   iconSvg?: WorkbenchEditorSvgIconV1
+  nativeIcon?: ComponentType<IconProps>
   icon: string
   category: string
   categoryOrder: number
@@ -139,5 +147,11 @@ export function resolveWorkbenchEditorPresentation(editor: WorkbenchEditorCatalo
   const token = normalizeWorkbenchEditorIconName(editor.icon) ?? base.icon
   const svg = normalizeWorkbenchEditorSvgIcon(editor.iconSvg)
     ?? (token === 'extension' ? fallbackWorkbenchEditorSvgIcon((editor.pluginId ?? '') + ':' + editor.id) : undefined)
-  return { icon: token, ...(svg ? { iconSvg: svg } : {}), category: editor.category ?? base.category, categoryOrder: editor.categoryOrder ?? base.categoryOrder }
+  return {
+    icon: token,
+    ...(svg ? { iconSvg: svg } : {}),
+    ...(editor.nativeIcon === undefined ? {} : { nativeIcon: editor.nativeIcon }),
+    category: editor.category ?? base.category,
+    categoryOrder: editor.categoryOrder ?? base.categoryOrder,
+  }
 }

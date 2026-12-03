@@ -26,7 +26,7 @@ describe('Workbench global Creator Skill', () => {
     const shortcut = candidates.find(candidate => candidate.name === CREATE_WORKBENCH_EXTENSION_SKILL_NAME)
     const canonical = candidates.find(candidate => candidate.name === WORKBENCH_EXTENSION_SKILL_NAME)
 
-    expect(shortcut?.description).toContain('Create a Workbench inner-page extension')
+    expect(shortcut?.description).toContain('Workbench and the DSH right sidebar')
     expect(shortcut?.invocation).toEqual({ modelInvocable: false, userInvocable: true })
     expect(canonical?.invocation).toEqual({ modelInvocable: true, userInvocable: false })
     await expect(provider.get(shortcut!, {})).resolves.toMatchObject({

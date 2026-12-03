@@ -1,5 +1,6 @@
 import type { WorkbenchEditorCatalog, WorkbenchEditorCatalogRow } from '../foundation/catalog.ts'
 import type { WorkbenchSettingsV4 } from '../foundation/persistence.ts'
+import { getWorkbenchSidebarProjection } from './sidebar-compatibility.ts'
 import {
   resolveWorkbenchExtensionAccessV1,
   type WorkbenchDshExtensionInventoryV1,
@@ -22,6 +23,7 @@ export function createWorkbenchExtensionRegistryV1(options: {
   readonly catalog: WorkbenchEditorCatalog
   readonly settings: { getSnapshot(): { value: WorkbenchSettingsV4 | undefined }; subscribe(listener: () => void): () => void }
   readonly coreEditorIds: readonly string[]
+  readonly isBuiltinEditor?: (row: WorkbenchEditorCatalogRow) => boolean
   readonly coreVersion: string
   readonly dshGeneration: string
   readonly deferInventory?: boolean
@@ -40,8 +42,12 @@ export function createWorkbenchExtensionRegistryV1(options: {
   const listeners = new Set<() => void>()
 
   const recompute = (publish: boolean) => {
+    const catalog = options.catalog.getSnapshot()
+    const builtin = options.isBuiltinEditor === undefined ? [] : catalog.filter(options.isBuiltinEditor)
+    const builtinIds = new Set(builtin.map(row => row.id))
     const resolved = resolveWorkbenchExtensionAccessV1({
-      editors: options.catalog.getSnapshot(),
+      editors: catalog.filter(row => !builtinIds.has(row.id)),
+      dshSidebarEditors: new Set(catalog.filter(row => getWorkbenchSidebarProjection(row) !== undefined)),
       ...(dshInventory === undefined ? {} : { inventory: dshInventory }),
       consents: options.settings.getSnapshot().value?.extensionConsents ?? {},
       coreVersion: options.coreVersion,
@@ -50,7 +56,8 @@ export function createWorkbenchExtensionRegistryV1(options: {
     })
     // The resolver returns a minimal structural projection for the Host-safe
     // contract module; these are the same original Slot rows, already filtered.
-    visibleEditors = resolved.editors as unknown as readonly WorkbenchEditorCatalogRow[]
+    const visible = new Set([...resolved.editors, ...builtin])
+    visibleEditors = catalog.filter(row => visible.has(row))
     accessSnapshot = inventoryFailures.length === 0
       ? resolved.snapshot
       : { ...resolved.snapshot, inventoryFailures }

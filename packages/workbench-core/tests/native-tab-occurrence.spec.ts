@@ -128,6 +128,38 @@ describe('Workbench Area-local native tab occurrence', () => {
     expect(refreshB).toHaveBeenCalledTimes(1)
   })
 
+  it('restores a still-mounted refresh binding when the newer one leaves', () => {
+    const occurrence = createWorkbenchNativeTabOccurrence({
+      areaId: 'area', instanceId: 'tab', kind: 'community', contentId: 'community', title: 'Community',
+    })
+    const first = vi.fn()
+    const second = vi.fn()
+    occurrence.read().tab.actions.bindCommands({ refresh: first })
+    const releaseSecond = occurrence.read().tab.actions.bindCommands({ refresh: second })
+    occurrence.refresh()
+    releaseSecond()
+    occurrence.refresh()
+    expect(first).toHaveBeenCalledOnce()
+    expect(second).toHaveBeenCalledOnce()
+    occurrence.dispose()
+  })
+
+  it('honors explicit resource destinations without carrying a pane or replacement into the destination', () => {
+    const open = vi.fn()
+    const occurrence = createWorkbenchNativeTabOccurrence({
+      areaId: 'area', instanceId: 'tab', kind: 'community', contentId: 'community', title: 'Community', onOpenResource: open,
+    })
+    const original = occurrence.read()
+    occurrence.setFloating(true)
+    expect(occurrence.read().panel.isFloating).toBe(true)
+    expect(occurrence.read().tab.actions).toBe(original.tab.actions)
+    original.tab.actions.openResource('dsh-resource://community/item', {
+      destination: 'float', replaceTab: true, paneId: 'other' as never, params: { line: 42 },
+    })
+    expect(open).toHaveBeenCalledExactlyOnceWith('dsh-resource://community/item', { floating: true, params: { line: 42 } })
+    occurrence.dispose()
+  })
+
   it('increments navigation revisions without changing tab identity', () => {
     const occurrence = createWorkbenchNativeTabOccurrence({
       sessionId: 'session-a', areaId: 'area-a', instanceId: 'tab-a', kind: 'browser', contentId: 'browser:a', title: 'A',

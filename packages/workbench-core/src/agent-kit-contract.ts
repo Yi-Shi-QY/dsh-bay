@@ -1,3 +1,5 @@
+import type { ToolContributionV1 } from './tool-gateway.ts'
+
 /**
  * Host contract for extension tools and skills that assembled agents can use.
  *
@@ -11,6 +13,17 @@ export const AGENT_KIT_SERVICE = 'workbenchAgentKit'
 export const AGENT_KIT_MODULE_PATTERN = /^workbench\.[a-z0-9][a-z0-9.-]*$/u
 
 export type AgentKitToolEffectV1 = 'read' | 'write' | 'external'
+export type AgentKitCapabilityKindV1 = 'tool' | 'skill'
+
+export interface AgentKitCapabilityV1 {
+  readonly id: string
+  readonly kind: AgentKitCapabilityKindV1
+  readonly version: string
+  readonly name?: string
+  readonly description: string
+  readonly effect?: AgentKitToolEffectV1
+  readonly input?: Readonly<Record<string, unknown>>
+}
 
 /** Facts about the call, so an executor can scope its work to one workbench. */
 export interface AgentKitCallContextV1 {
@@ -23,34 +36,62 @@ export interface AgentKitCallContextV1 {
 }
 
 export interface AgentKitToolV1 {
-  /** `<moduleId>.<name>`; must match the client tool catalog id. */
+  /** `<moduleId>.<name>`; must be owned by the contributing module. */
   readonly id: string
+  readonly version: string
+  readonly name?: string
   readonly description: string
   /** JSON Schema object for the arguments. */
   readonly input: Record<string, unknown>
-  /** Guests may call `read` tools of a `read-only` agent; other effects need `approved`. */
+  /** AgentKit extension capabilities are currently restricted to desktop and browser-owner sessions. */
   readonly effect: AgentKitToolEffectV1
   execute(args: unknown, context: AgentKitCallContextV1): Promise<unknown>
 }
 
 export interface AgentKitSkillV1 {
-  /** `<moduleId>.<name>`; must match the client tool catalog id of kind `skill`. */
+  /** `<moduleId>.<name>`; must be owned by the contributing module. */
   readonly id: string
+  readonly version: string
+  readonly name?: string
   readonly description: string
   readonly whenToUse?: string
   /** Markdown instruction body. */
   readonly content: string
 }
 
+export interface AgentKitCliToolV1 extends Omit<AgentKitToolV1, 'execute'> {
+  readonly command: string
+  readonly args?: readonly string[]
+  readonly cwd: string
+  readonly timeoutMs?: number
+}
+
 export interface AgentKitContributionV1 {
   readonly moduleId: string
   readonly tools?: readonly AgentKitToolV1[]
+  readonly cliTools?: readonly AgentKitCliToolV1[]
   readonly skills?: readonly AgentKitSkillV1[]
 }
 
 export interface AgentKitInventoryV1 {
+  readonly capabilities: readonly AgentKitCapabilityV1[]
   readonly tools: readonly { readonly id: string; readonly effect: AgentKitToolEffectV1 }[]
   readonly skills: readonly string[]
+}
+
+export function agentKitCapabilityContribution(capability: AgentKitCapabilityV1): ToolContributionV1 {
+  const separator = capability.id.lastIndexOf('.')
+  if (separator < 1) throw new Error('AgentKit capability id is invalid')
+  return {
+    id: capability.id,
+    kind: capability.kind,
+    moduleId: capability.id.slice(0, separator),
+    version: capability.version,
+    display: { name: capability.name ?? capability.id.slice(separator + 1), description: capability.description },
+    execution: { providerId: 'workbenchAgentKit', reference: { id: capability.id } },
+    ...(capability.effect === undefined ? {} : { effect: capability.effect }),
+    ...(capability.input === undefined ? {} : { schema: { input: capability.input } }),
+  }
 }
 
 export interface WorkbenchAgentKitV1 {

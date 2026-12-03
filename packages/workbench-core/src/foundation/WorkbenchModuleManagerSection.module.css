@@ -143,7 +143,8 @@ ul.notice { display: block; padding-left: 30px; }
 .pages { border-top: 1px solid var(--dsw-alias-border-l2); }
 .page { min-width: 0; padding: 14px 0; border-bottom: 1px solid var(--dsw-alias-border-l2); }
 .pageRow { display: flex; align-items: center; gap: 12px; }
-.pageIcon { width: 34px; height: 34px; color: var(--dsw-alias-label-secondary); }
+.pageIcon { display: grid; width: 34px; height: 34px; flex: none; place-items: center; color: var(--dsw-alias-label-secondary); }
+.pageIcon svg { width: 20px; height: 20px; }
 .pageIcon[data-kind='trajectory'] { color: var(--dsw-alias-state-success-primary); }
 .pageTitle { flex: 1; min-width: 0; }
 .toggle { display: flex; align-items: center; gap: 10px; font-size: 12px; flex: none; color: var(--dsw-alias-label-secondary); cursor: pointer; }

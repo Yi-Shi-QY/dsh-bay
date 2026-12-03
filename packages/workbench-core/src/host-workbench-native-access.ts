@@ -116,7 +116,7 @@ export interface WorkbenchPromptAcceptedV1 {
 /**
  * Which presets a non-desktop actor may see and select. DSH presets stay
  * visible; assembled `bay:` presets show only inside their own workbench,
- * only while registered, and never to a guest when `guestAccess` is `none`.
+ * only while registered, and never to a LAN guest.
  * Without an assembly store every `bay:` preset is hidden.
  */
 export type PresetOffer = (workbenchId: string, presetId: string, guest: boolean) => boolean
@@ -137,7 +137,7 @@ export function createGuestNativeTransport(ctx: Context, access: HostWorkbenchAc
   const peers = new Map<string, PeerScope>()
   const sockets = new Map<string, Set<WebSocket>>()
   const live = new Map<string, { agent: Agent; turn: number; origin: ExecutionOrigin }>()
-  const browserOwnerPrompts = new Map<string, ReturnType<typeof setTimeout>>()
+  const browserOwnerPrompts = new Map<string, { readonly timer: ReturnType<typeof setTimeout>; readonly origin: ExecutionOrigin }>()
   const inherited = new WeakMap<UserMessage, ExecutionOrigin>()
   const approvals = new Map<string, { value: WorkbenchNativeApproval; digest: string; resolve: (allow: boolean) => void }>()
   const approved = new Map<ToolExecution['token'], { accessId: string; revisions: Readonly<Record<string, number>>; workbenchRevision: number; digest: string }>()
@@ -314,9 +314,7 @@ export function createGuestNativeTransport(ctx: Context, access: HostWorkbenchAc
     if (capability === undefined) {
       const kit = ctx.get('workbenchAgentKit', false) as { effectForName?: (name: string) => AgentKitToolEffectV1 | undefined } | undefined
       const effect = kit?.effectForName?.(exec.name)
-      // Custom read tools are safe under a read-only guest grant. Writes and
-      // external effects still take the normal one-shot Host approval path.
-      if (effect === 'read') return true
+      if (effect !== undefined) return false
     }
     // Composite programs, patches, commands, plugins, memory and delegation are
     // deliberately sent to the operator unless an adapter knows every target.
@@ -395,13 +393,15 @@ export function createGuestNativeTransport(ctx: Context, access: HostWorkbenchAc
             ? { ...message, source: { ...message.source, principal: { kind: 'bay-workbench', ...origin } } } as UserMessage : message) }
         } catch { return { kind: 'reject' } }
       }
+      let browserOwnerOrigin: ExecutionOrigin | undefined
       const browserOwnerPrompt = decided.messages.some(message => {
         const source = obj(message.source), requestId = source.rpcId
         const promptId = typeof requestId === 'string' ? requestId : undefined
-        const timer = promptId === undefined ? undefined : browserOwnerPrompts.get(promptId)
-        if (timer === undefined) return false
-        clearTimeout(timer)
+        const pending = promptId === undefined ? undefined : browserOwnerPrompts.get(promptId)
+        if (pending === undefined) return false
+        clearTimeout(pending.timer)
         browserOwnerPrompts.delete(promptId!)
+        browserOwnerOrigin = pending.origin
         return true
       })
       // DSH intentionally omits `source.principal` for the owner. Keep the
@@ -411,6 +411,10 @@ export function createGuestNativeTransport(ctx: Context, access: HostWorkbenchAc
       const target = access.sessionTarget(payload.agent.id)
       if (target && access.controller(target.workbenchId) === 'browser'
         && decided.messages.some(message => message.source.kind === 'user') && !browserOwnerPrompt) return { kind: 'reject' }
+      if (browserOwnerOrigin) {
+        live.set(payload.agent.id, { agent: payload.agent, turn: payload.turn, origin: browserOwnerOrigin })
+        return decided
+      }
       if (previous?.turn !== payload.turn) live.delete(payload.agent.id)
       return decided
     }))
@@ -418,6 +422,8 @@ export function createGuestNativeTransport(ctx: Context, access: HostWorkbenchAc
       const decision = await next(), run = originFor(exec.agent)
       if (decision.kind === 'deny' || !run || run.origin.actor !== 'lan-guest') return decision
       try {
+        const kit = ctx.get('workbenchAgentKit', false) as { effectForName?: (name: string) => AgentKitToolEffectV1 | undefined } | undefined
+        if (kit?.effectForName?.(exec.name) !== undefined) return { kind: 'deny', reason: '访客不能调用工作台扩展工具。' }
         if (checkTool(exec, run.origin)) return decision
         const revisions = revisionsFor(run.origin)
         const workbenchRevision = access.directory.definition(run.origin.workbenchId).revision
@@ -563,9 +569,12 @@ export function createGuestNativeTransport(ctx: Context, access: HostWorkbenchAc
           if (endpoint === 'agentPresets/select' && !presetAllowed(current(input), args.agentPreset)) throw failure('这个模式不属于分享的工作台，或不对访客开放。')
           const promptId = mutationRequest.requestId
           if (endpoint === 'session/prompt' && current(input).actor === 'browser-owner' && typeof promptId === 'string') {
+            const owner = current(input)
             const previous = browserOwnerPrompts.get(promptId)
-            if (previous !== undefined) clearTimeout(previous)
-            browserOwnerPrompts.set(promptId, setTimeout(() => browserOwnerPrompts.delete(promptId), 30_000))
+            if (previous !== undefined) clearTimeout(previous.timer)
+            const origin: ExecutionOrigin = { accessId: owner.accessId, workbenchId: owner.workbenchId!, actor: 'browser-owner' }
+            const timer = setTimeout(() => browserOwnerPrompts.delete(promptId), 30_000)
+            browserOwnerPrompts.set(promptId, { timer, origin })
           }
           const [namespace, method] = endpoint.split('/')
           const value = await gateway.invoke({ namespace: namespace!, method: method!, args: obj(obj(envelope.payload).args), peer: peerFor(input), signal: request.signal })
@@ -659,7 +668,7 @@ export function createGuestNativeTransport(ctx: Context, access: HostWorkbenchAc
       for (const off of disposers.reverse()) off()
       for (const pending of approvals.values()) pending.resolve(false)
       approvals.clear(); approved.clear(); wss.close()
-      for (const timer of browserOwnerPrompts.values()) clearTimeout(timer)
+      for (const pending of browserOwnerPrompts.values()) clearTimeout(pending.timer)
       browserOwnerPrompts.clear()
     },
   }

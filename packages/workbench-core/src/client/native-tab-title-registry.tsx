@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 
 export type WorkbenchNativeTabTitleRenderer = () => ReactNode
 
@@ -36,6 +36,18 @@ export function getWorkbenchNativeTabTitle(instanceId: string): WorkbenchNativeT
 export function subscribeWorkbenchNativeTabTitles(listener: () => void): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
+}
+
+export function WorkbenchNativeTabLabel({ instanceId, fallback, className, fontSize }: {
+  instanceId: string
+  fallback: string
+  className?: string | undefined
+  fontSize: number
+}) {
+  const getSnapshot = () => getWorkbenchNativeTabTitle(instanceId)
+  const render = useSyncExternalStore(subscribeWorkbenchNativeTabTitles, getSnapshot, getSnapshot)
+  const title = render?.()
+  return <span className={className} style={{ fontSize }} data-workbench-native-tab-title={title == null ? undefined : ''}>{title ?? fallback}</span>
 }
 
 /** Runtime-only registry cleanup for tests and host teardown. */

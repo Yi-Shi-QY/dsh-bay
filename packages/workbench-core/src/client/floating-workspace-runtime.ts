@@ -6,6 +6,11 @@ import { decodeFloatingHandoff, type FloatingHandoffV1 } from '../floating-hando
 export interface FloatingRect { x: number; y: number; width: number; height: number }
 export interface FloatingGeometry { rect?: FloatingRect; launcher?: { x: number; y: number } }
 export const floatingInstanceKey = (workbenchId: string, instanceId: string) => JSON.stringify([workbenchId, instanceId])
+export function floatingRouteEventKey(workbenchId: string, sourceId: string | undefined, sessionId: string | undefined,
+  target: string, address: unknown, options: Record<string, unknown> | undefined): string {
+  return JSON.stringify([workbenchId, sourceId, sessionId, options?.sourceEpoch, options?.sourceGeneration,
+    options?.sourceLocationGeneration, target, address, options?.eventId])
+}
 export type EditorCloseGuard = () => boolean | Promise<boolean>
 export interface FloatingInstance {
   workbenchId: string
@@ -124,7 +129,8 @@ export function createFloatingWorkspaceRuntime(): FloatingWorkspaceRuntime {
         || input.options?.sourceLocationGeneration !== undefined && input.options.sourceLocationGeneration !== source.generation)) return false
       if (input.options?.trigger === 'automatic' && input.options.floating !== true && (runtime.visibleWorkbenchId !== input.workbenchId
         || runtime.focusedWorkbenchId !== input.workbenchId || runtime.focusedBinding?.sessionId !== input.binding?.sessionId)) {
-        const key = JSON.stringify([input.workbenchId, input.binding?.sessionId, input.kind, input.options.resourceAddress, input.options.eventId])
+        const key = floatingRouteEventKey(input.workbenchId, input.sourceId, input.binding?.sessionId, input.kind,
+          input.options.resourceAddress ?? input.options.nativeContentId, input.options)
         runtime.pendingAreaRoutes.set(key, input)
         if (source) source.unread = true
         publish(); return true

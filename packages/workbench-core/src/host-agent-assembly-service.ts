@@ -20,6 +20,7 @@ import type { HostWorkbenchDirectory } from './host-workbench-directory.ts'
 import type { HostWorkbenchAccess } from './host-workbench-access.ts'
 import { WORKBENCH_DIRECTORY_SERVICE, type WorkbenchSessionEntryV1 } from './workbench-directory-contract.ts'
 import { WORKBENCH_ACCESS_SERVICE } from './workbench-access-contract.ts'
+import { currentWorkbenchExecutionOrigin } from './host-workbench-native-access.ts'
 import { AGENT_ASSEMBLY_READY, AGENT_ASSEMBLY_SERVICE } from './agent-assembly-model.ts'
 import type { BayAgentWorkStateV1 } from './foundation/workbench-bay-agent-work.ts'
 
@@ -43,7 +44,20 @@ export function installAgentAssemblyHost(ctx: Context): (() => void) | undefined
   if (!connection?.fetch || !directory || !presets) return undefined
   const access = ctx.get(WORKBENCH_ACCESS_SERVICE, false) as HostWorkbenchAccess | undefined
   const kit = new HostAgentKit()
-  const store = new HostAgentAssemblyStore(directory, presets, kit)
+  const authorizeInvocation = (workbenchId: string, sessionId: string): boolean => {
+    if (!access) return false
+    try {
+      const origin = currentWorkbenchExecutionOrigin()
+      if (origin?.actor === 'lan-guest' || origin && origin.workbenchId !== workbenchId) return false
+      const actor = origin ? access.getContext(origin.accessId) : access.resolve(new Headers())
+      if (actor.actor === 'lan-guest' || actor.actor !== 'desktop' && actor.actor !== 'browser-owner') return false
+      if (origin && actor.actor !== origin.actor) return false
+      if (actor.workbenchId !== undefined && actor.workbenchId !== workbenchId) return false
+      access.authorize(actor, 'tasks', { workbenchId, sessionId })
+      return true
+    } catch { return false }
+  }
+  const store = new HostAgentAssemblyStore(directory, presets, kit, authorizeInvocation)
   store.sessionsUsing = (workbenchId, presetId) => {
     const runtime = ctx.get('workbenchSessionRuntime', false) as { store?: { load(id: string): BayAgentWorkStateV1 } } | undefined
     let tasks: BayAgentWorkStateV1 | undefined
@@ -66,7 +80,16 @@ export function installAgentAssemblyHost(ctx: Context): (() => void) | undefined
     void ready.then(() => store.pruneDeletedWorkbenches()).catch(error => ctx.logger?.warn('Agent assembly directory cleanup failed: %s', String(error)))
   })
   const disposeBinder = typeof ctx.on === 'function'
-    ? installAgentKitBinder(ctx as never, { kit, presets, binding: presetId => store.binding(presetId) })
+    ? installAgentKitBinder(ctx as never, {
+      kit,
+      presets,
+      binding: presetId => store.binding(presetId),
+      workbenchTitle: workbenchId => directory.getSnapshot().value.workbenches[workbenchId]?.name,
+      ownsSession: (workbenchId, sessionId) => access?.sessionTarget(sessionId)?.workbenchId === workbenchId,
+      authorizeInvocation: (workbenchId, sessionId) => store.isInvocationAuthorized(workbenchId, sessionId),
+      subscribe: listener => store.subscribe(listener),
+      subscribeDirectory: listener => directory.subscribe(listener),
+    })
     : () => {}
   const disposeRoute = installAgentAssemblyRoute(connection, store, access)
   return () => { setDirectoryRoutePresetOffer(undefined); disposeRoute(); disposeBinder(); offDirectory(); offKit(); void store.dispose() }

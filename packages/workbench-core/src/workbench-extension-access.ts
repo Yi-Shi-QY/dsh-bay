@@ -41,7 +41,7 @@ export function validateWorkbenchExtensionDeclarationV1(value: unknown): asserts
   if (failure !== undefined) throw new Error(`Invalid Workbench extension declaration: ${failure}`)
 }
 
-/** Profile-local Workbench opt-in. This is not a sandbox or DSH enablement grant. */
+/** Profile-local Workbench page preference. */
 export interface WorkbenchExtensionConsentV1 {
   readonly packageName: string
   readonly moduleId: string
@@ -70,11 +70,13 @@ export interface WorkbenchExtensionAccessRowV1 {
   readonly key: string
   readonly packageName?: string
   readonly packageVersion?: string
+  readonly label?: string
   readonly moduleId: string
   readonly apiVersion?: number
   readonly editorIds: readonly string[]
   readonly availability: WorkbenchExtensionAvailabilityV1
   readonly allowed: boolean
+  readonly followsDsh?: true
   readonly contractFingerprint?: string
   /** Structured identity evidence shown by diagnostics/settings when DSH mapping fails. */
   readonly providerDiagnostic?: WorkbenchExtensionProviderDiagnosticV1
@@ -306,6 +308,8 @@ export function resolveWorkbenchExtensionProviderV1(
 /** Resolve live Slot editors against DSH's public plugin and bundle inventories. */
 export function resolveWorkbenchExtensionAccessV1(input: {
   readonly editors: readonly WorkbenchExtensionEditorRowV1[]
+  /** Actual catalog rows produced by the compatibility bridge. */
+  readonly dshSidebarEditors?: ReadonlySet<WorkbenchExtensionEditorRowV1>
   readonly inventory?: WorkbenchDshExtensionInventoryV1
   readonly consents: Readonly<Record<string, WorkbenchExtensionConsentV1>>
   readonly coreVersion: string
@@ -390,6 +394,7 @@ export function resolveWorkbenchExtensionAccessV1(input: {
   for (const [groupKey, editors] of groups) {
     const first = editors[0]!
     const extension = first.extension!
+    const followsDsh = editors.every(editor => input.dshSidebarEditors?.has(editor) === true)
     const editorIds = [...new Set(editors.map(editor => editor.id))].sort()
     const declaredIds = [...extension.editorIds].sort()
     const sameDeclaration = editors.every(editor => canonicalJson(editor.extension) === canonicalJson(extension))
@@ -437,9 +442,13 @@ export function resolveWorkbenchExtensionAccessV1(input: {
       && consent.packageName === provider?.bundle.name
       && consent.moduleId === extension.moduleId
       && consent.apiVersion === extension.apiVersion
-    const allowed = availability === 'ready' && consentIdentityMatches && consent!.allowed !== false
-      && consent!.contractFingerprint === declarationFingerprint
-    if (availability === 'ready' && !allowed) {
+    const explicitlyDenied = consentIdentityMatches && consent.allowed === false
+    const allowed = availability === 'ready' && !explicitlyDenied && (followsDsh
+      || (consentIdentityMatches && consent.contractFingerprint === declarationFingerprint))
+    if (availability === 'ready' && followsDsh && explicitlyDenied) {
+      availability = 'not-allowed'
+      detail = '此内页已设为仅在 DSH 侧栏使用。恢复跟随 DSH 后，可在工作台打开。'
+    } else if (availability === 'ready' && !allowed) {
       availability = consentIdentityMatches && consent!.allowed !== false ? 'confirmation-required' : 'not-allowed'
       detail = consentIdentityMatches && consent!.allowed !== false
         ? '扩展的版本或内页声明已变化；请重新确认后再在 Workbench 中使用。'
@@ -459,6 +468,7 @@ export function resolveWorkbenchExtensionAccessV1(input: {
       editorIds: knownEditorIds,
       availability,
       allowed,
+      ...(followsDsh ? { followsDsh: true, label: first.label } : {}),
       contractFingerprint: declarationFingerprint,
       ...(providerResolution?.status === 'unmatched' ? { providerDiagnostic: providerResolution.diagnostic } : {}),
       detail,

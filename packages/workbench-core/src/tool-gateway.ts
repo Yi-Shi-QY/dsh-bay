@@ -65,6 +65,7 @@ export interface ToolContributionV1 {
   readonly editorId?: string
   readonly version: string
   readonly artifactDigest?: string
+  readonly effect?: 'read' | 'write' | 'external'
   readonly display: {
     readonly name: string
     readonly description?: string
@@ -264,6 +265,7 @@ export function validateToolContributionV1(value: ToolContributionV1): void {
   if (!TOOL_KINDS.includes(value.kind)) throw new Error(`Unsupported tool kind: ${String(value.kind)}`)
   assertString(value.moduleId, 'Tool contribution moduleId', MODULE_ID)
   assertModuleOwnedAgentKitId(value.id, value.moduleId, value.kind, 'Tool contribution id')
+  if (value.effect !== undefined && !['read', 'write', 'external'].includes(value.effect)) throw new Error(`Tool contribution effect is invalid: ${value.id}`)
   if (value.editorId !== undefined) assertString(value.editorId, 'Tool contribution editorId', ID)
   assertString(value.version, 'Tool contribution version')
   if (value.artifactDigest !== undefined && !SHA256.test(value.artifactDigest)) throw new Error('Tool contribution artifactDigest is invalid')

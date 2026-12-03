@@ -2090,10 +2090,10 @@
   font-size: 10px;
 }
 
-.editorGlyph svg,
-.editorOptionIcon svg,
-.areaCollapseInfoIcon svg,
-.areaCollapseInfoTabIcon svg {
+.editorGlyph > svg,
+.editorOptionIcon > svg,
+.areaCollapseInfoIcon > svg,
+.areaCollapseInfoTabIcon > svg {
   display: block;
   fill: none;
   stroke: currentColor;
@@ -6677,6 +6677,8 @@
 .areaTabSelect:hover, .areaTabSelect:focus-visible { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
 .areaTab[data-active='true'] .areaTabSelect { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .areaTabLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.areaTabLabel :is(svg, img) { vertical-align: middle; }
+.areaTabLabel[data-workbench-native-tab-title] > :is(svg, img, span:has(> svg, > img)):first-child { margin-inline-end: 4px; }
 .areaTab:not([data-active='true']) .editorGlyph,
 .areaTab:not([data-active='true']) .areaTabDetach,
 .areaTab:not([data-active='true']) .areaTabClose { display: none; }
@@ -7906,6 +7908,11 @@
 @container workbench-area (max-width: 239px) {
   .group:not([data-area-collapsed]) > .areaHeader .areaTabOverviewTrigger { display: none; }
   .group:not([data-area-collapsed]) > .areaHeader .areaTabLabel { display: none; }
+}
+
+@container workbench-area (width > 239px) {
+  .group:not([data-area-collapsed]) > .areaHeader .areaTab[data-active='true']
+    .areaTabSelect:has(.areaTabLabel[data-workbench-native-tab-title] :is(svg, img)) > .editorGlyph { display: none; }
 }
 
 @container workbench-area (max-width: 179px) {

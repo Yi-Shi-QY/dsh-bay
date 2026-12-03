@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -63,6 +63,20 @@ describe('Creator Workbench package preflight', () => {
     expect(registry.get('workbench_package_check', standard)).toBeUndefined()
     await expect(call({ action: 'extension', path: 'extension', platform: 'win32' })).resolves.toMatchObject({ status: 'passed', packageName: dependency.packageName, artifactSha256: dependency.archiveSha256 })
     await expect(call({ action: 'extension', path: 'extension.tgz', platform: 'linux' })).resolves.toMatchObject({ status: 'passed', editorIds: ['workbench.example'], artifactSha256: dependency.archiveSha256 })
+    for (const path of ['extension', 'extension.tgz']) {
+      await expect(call({ action: 'extension', path, requireSidebar: true })).resolves.toMatchObject({
+        status: 'passed', sidebar: { declaredEditorIds: ['workbench.example'], runtime: 'unverified' },
+      })
+    }
+    const manifestPath = join(extension, 'package.json')
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+    delete manifest.dsh.workbench.editors[0].presentation.sidebar
+    await writeFile(manifestPath, JSON.stringify(manifest))
+    await expect(call({ action: 'extension', path: 'extension', requireSidebar: true })).resolves.toMatchObject({
+      status: 'blocked', blockers: [expect.stringContaining('workbench.example')],
+      sidebar: { declaredEditorIds: [], runtime: 'unverified' },
+    })
+    await expect(call({ action: 'extension', path: 'extension' })).resolves.toMatchObject({ status: 'passed' })
     await expect(call({ action: 'extension', path: '../outside' })).resolves.toMatchObject({ status: 'blocked', stage: 'extension' })
     await expect(withWorkbenchExecutionOrigin({ accessId: 'guest', workbenchId: 'source', actor: 'lan-guest' }, () => call({ action: 'extension' }))).rejects.toThrow('Creator')
   })

@@ -11,7 +11,7 @@ const skillRootPath = fileURLToPath(skillDirectoryUrl)
 
 const summary = Object.freeze({
   name: WORKBENCH_EXTENSION_SKILL_NAME,
-  description: 'Create, validate, and package a DSH plugin that adds a Workbench inner page. Use when the requested result should be a reusable Workbench extension.',
+  description: 'Create, validate, and package a reusable Bay inner-page extension for Workbench and the DSH right sidebar.',
   invocation: Object.freeze({ modelInvocable: true, userInvocable: false }),
   source: 'bundled',
   provider: 'workbench-core',
@@ -29,7 +29,7 @@ const summary = Object.freeze({
  */
 const shortcutSummary = Object.freeze({
   name: CREATE_WORKBENCH_EXTENSION_SKILL_NAME,
-  description: 'Create a Workbench inner-page extension in the current workspace.',
+  description: 'Create a Bay inner-page extension for Workbench and the DSH right sidebar.',
   invocation: Object.freeze({ modelInvocable: false, userInvocable: true }),
   source: 'bundled',
   provider: 'workbench-core',

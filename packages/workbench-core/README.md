@@ -2,7 +2,7 @@
 
 `dsh-bay` is the Core plugin package for DSH Bay / 湾. Bay turns DSH plugins, Skills, Agents and workbench layouts into assets that can be used, validated, improved and shared. This package provides the Workbench runtime, Creator workflow, portable package handling and DSH integration points.
 
-- Candidate version: `0.1.3-dsh-alpha.3.1`
+- Candidate version: `0.1.3-dsh-alpha.3.2`
 - DSH compatibility: `0.2.3-alpha.3`
 - Package type: DSH plugin, not a standalone desktop application
 

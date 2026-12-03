@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, act } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useEffect, type ReactNode } from 'react'
+import type { SidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { createWorkbenchNativeAreaSlotRenderer } from '../src/client/native-area-slot-renderer.tsx'
 import { createWorkbenchNativeTabOccurrence } from '../src/client/native-tab-occurrence.ts'
 import { workbenchTerminalControllerTabId } from '../src/client/native-terminal-retention.ts'
@@ -275,6 +276,74 @@ describe('Workbench Area-local native sidebar adapter', () => {
     expect(screen.getByRole('button', { name: 'Open C:/workspace' })).toBeTruthy()
     renderer.dispose()
     occurrence.dispose()
+  })
+
+  it('routes standard tab actions from any community page to its own Workbench occurrence', () => {
+    const body = {
+      component: ({ useTabInfo }: { useTabInfo: () => SidebarRightTabInfo }) => {
+        const { tab } = useTabInfo()
+        return <section data-testid={'community-page'}>
+          <button type={'button'} onClick={() => tab.actions.openResource('dsh-resource://community/item/1', { params: { item: 'one' } })}>
+            Open community resource
+          </button>
+          <button type={'button'} onClick={() => tab.actions.openTab('community-page', { params: { item: 'nested' } })}>
+            Open nested community page
+          </button>
+          <button type={'button'} onClick={() => tab.actions.close()}>Close community page</button>
+        </section>
+      },
+      options: { key: 'community.example.sidebar' },
+      module: 'community.example',
+    }
+    const binding = { key: 'session-a', hooks: {}, keyedHooks: {}, props: {} }
+    const context = makeContext(body, () => source(binding))
+    const firstResource = vi.fn()
+    const firstTab = vi.fn()
+    const firstClose = vi.fn()
+    const secondResource = vi.fn()
+    const secondTab = vi.fn()
+    const secondClose = vi.fn()
+    const firstOccurrence = createWorkbenchNativeTabOccurrence({
+      sessionId: 'session-a', areaId: 'area-a', instanceId: 'community-a', kind: 'community-page',
+      contentId: 'community:a', title: 'Community A',
+      onOpenResource: firstResource, onOpenTab: firstTab, onClose: firstClose,
+    })
+    const secondOccurrence = createWorkbenchNativeTabOccurrence({
+      sessionId: 'session-a', areaId: 'area-b', instanceId: 'community-b', kind: 'community-page',
+      contentId: 'community:b', title: 'Community B',
+      onOpenResource: secondResource, onOpenTab: secondTab, onClose: secondClose,
+    })
+    const firstRenderer = createWorkbenchNativeAreaSlotRenderer(context, 'session-a', {}, {
+      scopeKey: 'area-a:community-a', sessionReference: { sessionId: 'session-a' } as never, areaOccurrence: firstOccurrence,
+    })
+    const secondRenderer = createWorkbenchNativeAreaSlotRenderer(context, 'session-a', {}, {
+      scopeKey: 'area-b:community-b', sessionReference: { sessionId: 'session-a' } as never, areaOccurrence: secondOccurrence,
+    })
+
+    render(<>
+      {firstRenderer.render('sidebar.right.pane.tab', {}, { entryKey: 'community.example.sidebar', hookContext: firstOccurrence.read })}
+      {secondRenderer.render('sidebar.right.pane.tab', {}, { entryKey: 'community.example.sidebar', hookContext: secondOccurrence.read })}
+    </>)
+
+    const firstPage = screen.getAllByTestId('community-page')[0]!
+    fireEvent.click(firstPage.querySelectorAll('button')[0]!)
+    fireEvent.click(firstPage.querySelectorAll('button')[1]!)
+    fireEvent.click(firstPage.querySelectorAll('button')[2]!)
+
+    expect(firstResource).toHaveBeenCalledExactlyOnceWith('dsh-resource://community/item/1', { params: { item: 'one' } })
+    expect(firstTab).toHaveBeenCalledExactlyOnceWith('community-page', { params: { item: 'nested' } })
+    expect(firstClose).toHaveBeenCalledOnce()
+    expect(secondResource).not.toHaveBeenCalled()
+    expect(secondTab).not.toHaveBeenCalled()
+    expect(secondClose).not.toHaveBeenCalled()
+
+    firstOccurrence.dispose()
+    fireEvent.click(firstPage.querySelectorAll('button')[1]!)
+    expect(firstTab).toHaveBeenCalledOnce()
+
+    firstRenderer.dispose()
+    secondRenderer.dispose()
+    secondOccurrence.dispose()
   })
 
   it('keeps DSH Document Preview action and unpreviewable child seats available', () => {

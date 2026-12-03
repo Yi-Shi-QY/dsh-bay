@@ -1,4 +1,6 @@
 import { workbenchNativeSidebarForResourceAddress } from './native-sidebar-registry.ts'
+import { workbenchSidebarResourceEditor } from './sidebar-compatibility.ts'
+import type { WorkbenchEditorCatalogRow } from '../foundation/catalog.ts'
 import { parseFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import type { WorkbenchConversationResourceBindingV1 } from '../module-contract.ts'
 import {
@@ -87,6 +89,7 @@ const SESSION_RESOURCE_PREFIXES = [
   'dsh-resource://changes-review/session/',
   'dsh-resource://subagentchat/session/',
   'dsh-resource://schedule-task/session/',
+  'dsh-resource://forge-changes/',
 ] as const
 
 function planSessionId(address: string): string | undefined {
@@ -256,6 +259,7 @@ export function routeWorkbenchConversationResource(
   expectedSessionId?: string,
   source?: WorkbenchResourceSourceV1,
   resourceBindings?: readonly WorkbenchConversationResourceBindingV1[],
+  sidebarEditors: readonly WorkbenchEditorCatalogRow[] = [],
 ): WorkbenchResourceRouteResult {
   if (expectedSessionId !== undefined && source !== undefined
     && source.sessionId !== expectedSessionId && source.parentSessionId !== expectedSessionId) return 'rejected'
@@ -267,6 +271,19 @@ export function routeWorkbenchConversationResource(
     // escape to DSH's global Sidebar merely because the user selected the
     // official-sidebar placement for that resource type.
     if (!matchesAreaSession && !matchesEmbeddedChild) return 'rejected'
+  }
+  const sidebarEditor = workbenchSidebarResourceEditor(sidebarEditors, address, typeof placement?.kind === 'string' ? placement.kind : undefined)
+  const projection = sidebarEditor?.sidebarProjection
+  if (sidebarEditor !== undefined && projection !== undefined) {
+    const kind = projection.definition.kind
+    return openNativeTab?.(kind, {
+      ...placement,
+      editorId: sidebarEditor.id,
+      nativeContentId: address,
+      resourceAddress: address,
+      resourceType: kind,
+      sidebarEntryId: projection.definition.id,
+    }) === true ? 'handled' : 'rejected'
   }
   const declaredBinding = workbenchConversationResourceBindingForAddress(address, resourceBindings)
   const resourceType = workbenchConversationResourceType(address) ?? declaredBinding?.resourceType

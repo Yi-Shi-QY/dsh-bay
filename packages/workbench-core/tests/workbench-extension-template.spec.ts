@@ -4,6 +4,7 @@ import vm from 'node:vm'
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import { resolveWorkbenchExtensionAccessV1 } from '../src/workbench-extension-access.ts'
+import { WORKBENCH_CORE_VERSION, WORKBENCH_DSH_GENERATION } from '../src/release-compatibility.ts'
 import type { WorkbenchEditorCatalogRow } from '../src/foundation/catalog.ts'
 
 const templateRoot = new URL('../presets/workbench-creator/skills/workbench-extension-development/templates/workbench-editor/', import.meta.url)
@@ -40,9 +41,12 @@ describe('Workbench editor extension template identity', () => {
       },
     })
     expect(registration?.registrant).toBe(packageName)
-    const registrationMetadata = (registration?.inject as (() => { workbenchEditor: { presentation?: { iconSvg?: unknown }; declaration: { state: { share: string } }; portability?: { exportState?: (value: any, context: any) => unknown; importState?: (value: any, context: any) => unknown } } }) | undefined)?.()
+    const registrationMetadata = (registration?.inject as (() => { workbenchEditor: { presentation?: { iconSvg?: unknown }; declaration: WorkbenchEditorCatalogRow['declaration']; extension: WorkbenchEditorCatalogRow['extension']; portability?: { exportState?: (value: any, context: any) => unknown; importState?: (value: any, context: any) => unknown } } }) | undefined)?.()
     expect(normalizeWorkbenchEditorSvgIcon(registrationMetadata?.workbenchEditor.presentation?.iconSvg)?.paths).toHaveLength(2)
-    expect(registrationMetadata?.workbenchEditor.declaration.state.share).toBe('portable')
+    expect(registrationMetadata?.workbenchEditor.declaration?.state.share).toBe('portable')
+    const manifest = JSON.parse(readFileSync(new URL('package.json', templateRoot), 'utf8'))
+    expect(registrationMetadata?.workbenchEditor.declaration).toEqual(manifest.dsh.workbench.editors[0])
+    expect(registrationMetadata?.workbenchEditor.declaration?.presentation?.sidebar).toBe(true)
     expect(registrationMetadata?.workbenchEditor.portability).toEqual(expect.objectContaining({
       version: 1, exportState: expect.any(Function), importState: expect.any(Function),
     }))
@@ -53,16 +57,8 @@ describe('Workbench editor extension template identity', () => {
 
     const editors = [{
       id: 'workbench.example', label: 'Example', scope: 'root', pluginId: fiber.name,
-      declaration: {
-        editorId: 'workbench.example', scope: 'root', label: 'Example', requiredBinding: 'none',
-        binding: { requirement: 'none', unbound: 'available', sharing: 'none' },
-        state: { schemaVersion: 1, maxBytes: 16384, restore: 'if-valid', share: 'portable' },
-        runtime: { background: 'pause', collapsed: 'dispose', reacquire: 'on-visible' },
-      },
-      extension: {
-        schemaVersion: 1, moduleId: 'workbench.editor-example', apiVersion: 1,
-        editorIds: ['workbench.example'], coreCompatibility: '0.2.2-alpha.12', dshGeneration: '0.2.1-rc.2',
-      },
+      declaration: registrationMetadata!.workbenchEditor.declaration!,
+      extension: registrationMetadata!.workbenchEditor.extension!,
     }] satisfies WorkbenchEditorCatalogRow[]
     const inventory = {
       plugins: [{ entryId: 'example-entry', moduleName: packageName, enabled: true, fiberPhase: 'active' }],
@@ -70,7 +66,7 @@ describe('Workbench editor extension template identity', () => {
         rows: [{ rowId: 'example-row', moduleName: packageName, entryId: 'example-entry' }] }],
     }
     const pending = resolveWorkbenchExtensionAccessV1({
-      editors, inventory, consents: {}, coreVersion: '0.2.2-alpha.12', dshGeneration: '0.2.1-rc.2', coreEditorIds: [],
+      editors, inventory, consents: {}, coreVersion: WORKBENCH_CORE_VERSION, dshGeneration: WORKBENCH_DSH_GENERATION, coreEditorIds: [],
     })
 
     expect(pending.snapshot.extensions[0]).toMatchObject({
@@ -97,7 +93,7 @@ describe('Workbench session editor template variant', () => {
     expect(registration?.name).toBe('workbench.editor.session')
     expect(registration?.registrant).toBe(packageName)
     const metadata = (registration?.inject as (() => { workbenchEditor: any }) | undefined)?.().workbenchEditor
-    expect(metadata.declaration).toMatchObject({ scope: 'session', requiredBinding: 'session', presentation: { floating: false }, binding: { requirement: 'session', unbound: 'pending', sharing: 'independent' } })
+    expect(metadata.declaration).toMatchObject({ scope: 'session', requiredBinding: 'session', presentation: { floating: false, sidebar: true }, binding: { requirement: 'session', unbound: 'pending', sharing: 'independent' } })
     expect(metadata.distribution).toMatchObject({ exportPolicy: 'embed', packageName, provides: { editorIds: ['workbench.example'] } })
     expect(metadata.portability).toEqual(expect.objectContaining({ version: 1, exportState: expect.any(Function), importState: expect.any(Function) }))
     expect(metadata.declaration.state.share).toBe('portable')

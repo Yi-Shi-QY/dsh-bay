@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchAgentAssemblyDialog, type AgentAssemblyClientV1, type AgentAssemblyDraftV1, type AgentAssemblyRowV1 } from '../src/foundation/WorkbenchAgentAssemblyDialog.tsx'
 import type { ToolCatalogEntryV1, WorkbenchToolGatewayV1 } from '../src/tool-gateway.ts'
+import type { AgentKitCapabilityV1 } from '../src/agent-kit-contract.ts'
 import type { WorkbenchAgentDefinitionV1 } from '../src/agent-assembly-model.ts'
 import { WorkbenchLocaleContext } from '../src/foundation/workbench-locale.ts'
 import { createTestWorkbenchLocale } from './workbench-locale-fixture.ts'
@@ -17,9 +18,9 @@ const entry = (overrides: Partial<ToolCatalogEntryV1> = {}): ToolCatalogEntryV1 
 })
 
 const saved = (input: AgentAssemblyDraftV1): WorkbenchAgentDefinitionV1 => ({
-  schemaVersion: 1, agentId: input.agentId, name: input.name, description: input.description, basePreset: input.basePreset,
+  schemaVersion: 2, agentId: input.agentId, name: input.name, description: input.description, basePreset: input.basePreset,
   tools: input.tools, skills: input.skills, blocks: input.blocks, ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
-  guestAccess: input.guestAccess, revision: 1, origin: { kind: 'manual' }, updatedAt: '2026-11-15T00:00:00.000Z',
+  revision: 1, origin: { kind: 'manual' }, updatedAt: '2026-11-15T00:00:00.000Z',
 })
 
 const rowOf = (definition: WorkbenchAgentDefinitionV1, status: AgentAssemblyRowV1['status'] = 'saved'): AgentAssemblyRowV1 =>
@@ -29,9 +30,19 @@ function harness(catalog: ToolCatalogEntryV1[], agents: AgentAssemblyRowV1[] = [
   const setAgentAllowlist = vi.fn(async () => {})
   const gateway = { catalog: () => catalog, policy: () => ({ visibility: {}, agentAllowlists: {} }), setAgentAllowlist, revision: 1 } as unknown as WorkbenchToolGatewayV1
   const save = vi.fn(async (_workbenchId: string, input: AgentAssemblyDraftV1) => rowOf(saved(input)))
-  const register = vi.fn(async (_workbenchId: string, agentId: string, revision: number) => rowOf(agents.find(row => row.definition.agentId === agentId && row.definition.revision === revision)!.definition, 'registered'))
+  const register = vi.fn(async (_workbenchId: string, agentId: string, revision: number, _capabilityIds?: readonly string[]) => rowOf(agents.find(row => row.definition.agentId === agentId && row.definition.revision === revision)!.definition, 'registered'))
   const unregister = vi.fn(async (_workbenchId: string, agentId: string, revision: number) => ({ row: rowOf(agents.find(row => row.definition.agentId === agentId && row.definition.revision === revision)!.definition), sessions }))
-  const client: AgentAssemblyClientV1 = { list: vi.fn(async () => agents), save, register, unregister }
+  const capabilities: AgentKitCapabilityV1[] = catalog.filter(row => row.kind === 'tool' || row.kind === 'skill').map(row => ({
+    id: row.id,
+    kind: row.kind,
+    version: row.version,
+    name: row.display.name,
+    description: row.display.description ?? row.display.name,
+    ...(row.effect === undefined ? {} : { effect: row.effect }),
+    ...(typeof row.schema?.input === 'object' && row.schema.input !== null && !Array.isArray(row.schema.input)
+      ? { input: row.schema.input as Readonly<Record<string, unknown>> } : {}),
+  }))
+  const client: AgentAssemblyClientV1 = { list: vi.fn(async () => agents), catalog: vi.fn(async () => capabilities), save, register, unregister }
   return { gateway, client, setAgentAllowlist, save, register, unregister }
 }
 
@@ -61,7 +72,7 @@ describe('Workbench Agent assembly drawer', () => {
   })
 
   it('lists assembled agents and opens the tool catalog as a tab', async () => {
-    const state = harness([entry()], [rowOf(saved({ agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard', blocks: ['tool-fs'], tools: ['workbench.quote.lookup'], skills: [], guestAccess: 'none' }))])
+    const state = harness([entry()], [rowOf(saved({ agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard', blocks: ['tool-fs'], tools: ['workbench.quote.lookup'], skills: [] }))])
     const view = render(<WorkbenchAgentAssemblyDialog gateway={state.gateway} workbenchId="main" workbenchName="主工作台" client={state.client} onClose={() => {}} />)
     expect(view.getByRole('dialog', { name: 'Agent 组装' })).toBeTruthy()
     await waitFor(() => expect(view.getByText('报价助手')).toBeTruthy())
@@ -83,6 +94,7 @@ describe('Workbench Agent assembly drawer', () => {
     fireEvent.click(view.getByRole('button', { name: '下一步' }))
     fireEvent.click(view.getByRole('checkbox', { name: /终端/ }))
     fireEvent.click(view.getByRole('button', { name: '下一步' }))
+    await waitFor(() => expect(view.getByRole('checkbox', { name: /查询报价/ })).toBeTruthy())
     fireEvent.click(view.getByRole('checkbox', { name: /查询报价/ }))
     fireEvent.click(view.getByRole('checkbox', { name: /报价流程/ }))
     expect(view.queryByRole('checkbox', { name: /远程 MCP/ })).toBeNull()
@@ -103,8 +115,19 @@ describe('Workbench Agent assembly drawer', () => {
     expect(state.setAgentAllowlist).not.toHaveBeenCalled()
   })
 
+  it('does not offer Gateway-only entries as executable Agent capabilities', async () => {
+    const state = harness([entry()])
+    state.client.catalog = vi.fn(async () => [])
+    const view = render(<WorkbenchAgentAssemblyDialog gateway={state.gateway} workbenchId="main" workbenchName="主工作台" client={state.client} onClose={() => {}} />)
+    fireEvent.click(view.getByRole('button', { name: '组装新 Agent' }))
+    fireEvent.click(view.getByRole('button', { name: '下一步' }))
+    fireEvent.click(view.getByRole('button', { name: '下一步' }))
+    await waitFor(() => expect(view.getByText('工具目录里没有已启用的 Agent 工具')).toBeTruthy())
+    expect(view.queryByRole('checkbox', { name: /查询报价/ })).toBeNull()
+  })
+
   it('keeps the agent id fixed when revising and refuses to publish an empty name', async () => {
-    const state = harness([entry()], [rowOf(saved({ agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'minimal', blocks: [], tools: [], skills: [], guestAccess: 'none' }))])
+    const state = harness([entry()], [rowOf(saved({ agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'minimal', blocks: [], tools: [], skills: [] }))])
     const view = render(<WorkbenchAgentAssemblyDialog gateway={state.gateway} workbenchId="main" workbenchName="主工作台" client={state.client} onClose={() => {}} />)
     await waitFor(() => expect(view.getByText('报价助手')).toBeTruthy())
     fireEvent.click(view.getByRole('button', { name: '修改' }))
@@ -117,28 +140,28 @@ describe('Workbench Agent assembly drawer', () => {
     expect(view.getByRole('alert').textContent).toContain('名称')
   })
 
-  it('registers a picked revision, sets its allowlist, and warns when sessions still use it', async () => {
-    const definition = saved({ agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard', blocks: ['tool-fs'], tools: ['workbench.quote.lookup'], skills: [], guestAccess: 'none' })
+  it('reviews and enables a picked revision, then warns when sessions still use it', async () => {
+    const definition = saved({ agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard', blocks: ['tool-fs'], tools: ['workbench.quote.lookup'], skills: [] })
     const state = harness([entry()], [rowOf(definition)], [{ sessionKey: 's1', title: '报价对话', role: 'user' }])
     const view = render(<WorkbenchAgentAssemblyDialog gateway={state.gateway} workbenchId="main" workbenchName="主工作台" client={state.client} onClose={() => {}} />)
     await waitFor(() => expect(view.getByText('报价助手')).toBeTruthy())
-    fireEvent.click(view.getByRole('button', { name: '注册' }))
-    await waitFor(() => expect(state.register).toHaveBeenCalledWith('main', 'quote-assistant', 1))
-    await waitFor(() => expect(state.setAgentAllowlist).toHaveBeenCalledWith('quote-assistant', ['workbench.quote.lookup']))
+    fireEvent.click(view.getByRole('button', { name: '审核并启用' }))
+    await waitFor(() => expect(state.register).toHaveBeenCalledWith('main', 'quote-assistant', 1, ['workbench.quote.lookup']))
+    expect(state.setAgentAllowlist).not.toHaveBeenCalled()
     fireEvent.click(await view.findByRole('button', { name: '取消注册' }))
     await waitFor(() => expect(view.getByRole('alert').textContent).toContain('报价对话'))
   })
 
   it('marks a revision unavailable when its tools left the catalog', async () => {
-    const definition = saved({ agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard', blocks: [], tools: ['quote.gone'], skills: [], guestAccess: 'none' })
+    const definition = saved({ agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard', blocks: [], tools: ['quote.gone'], skills: [] })
     const state = harness([entry()], [rowOf(definition)])
     const view = render(<WorkbenchAgentAssemblyDialog gateway={state.gateway} workbenchId="main" workbenchName="主工作台" client={state.client} onClose={() => {}} />)
     await waitFor(() => expect(view.getByText(/缺少工具或 Skill：quote\.gone/)).toBeTruthy())
-    expect((view.getByRole('button', { name: '注册' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((view.getByRole('button', { name: '审核并启用' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('shows an import suggestion and warns harder when the package was unsigned', async () => {
-    const definition = saved({ agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard', blocks: [], tools: ['workbench.quote.lookup'], skills: [], guestAccess: 'none' })
+    const definition = saved({ agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard', blocks: [], tools: ['workbench.quote.lookup'], skills: [] })
     const state = harness([entry()], [{ ...rowOf(definition), suggested: 'template-unsigned' }])
     const view = render(<WorkbenchAgentAssemblyDialog gateway={state.gateway} workbenchId="main" workbenchName="主工作台" client={state.client} onClose={() => {}} />)
     await waitFor(() => expect(view.getByText(/未签名/)).toBeTruthy())
@@ -146,10 +169,10 @@ describe('Workbench Agent assembly drawer', () => {
   })
 
   it('treats Host-reported missing executors as unavailable even when the catalog lists the tool', async () => {
-    const definition = saved({ agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard', blocks: [], tools: ['workbench.quote.lookup'], skills: [], guestAccess: 'none' })
+    const definition = saved({ agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard', blocks: [], tools: ['workbench.quote.lookup'], skills: [] })
     const state = harness([entry()], [{ ...rowOf(definition), status: 'unavailable', missing: ['workbench.quote.lookup'] }])
     const view = render(<WorkbenchAgentAssemblyDialog gateway={state.gateway} workbenchId="main" workbenchName="主工作台" client={state.client} onClose={() => {}} />)
     await waitFor(() => expect(view.getByText(/缺少工具或 Skill：workbench\.quote\.lookup/)).toBeTruthy())
-    expect((view.getByRole('button', { name: '注册' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((view.getByRole('button', { name: '审核并启用' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })

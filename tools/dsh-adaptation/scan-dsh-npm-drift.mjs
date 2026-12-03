@@ -61,11 +61,13 @@ const map = readJson('tools/dsh-adaptation/dependency-map.json')
 const provenance = readJson('provenance/dsh-0.2.2-rc.2.json')
 const rootManifest = readJson('package.json')
 const coreManifest = readJson('packages/workbench-core/package.json')
-const lock = parseYaml(readText('pnpm-lock.yaml'))
+const active = coreManifest.dsh.workbench
+const lockText = readText('pnpm-lock.yaml')
+const lock = parseYaml(lockText)
 const upstreamRepository = provenance.upstream.repository.replace(/\.git$/u, '')
 const upstreamGitRemote = `${upstreamRepository}.git`
-const baselineTag = provenance.upstream.tag
-const baselineCommit = provenance.upstream.commit
+const baselineTag = `dsh-v${active.dshGeneration}`
+const baselineCommit = active.upstreamCommit
 const mirrorPath = path.join(project, 'tools/dsh-adaptation/.cache/deepseek-harness.git')
 
 const parseVersion = value => {
@@ -173,7 +175,7 @@ for (const sourceRoot of map.scan.sourceRoots) {
 }
 
 const npmTargets = npmNames.map(name => {
-  const artifact = provenance.upstream.registryArtifacts?.find(row => row.name === name)
+  const artifact = provenance.upstream.registryArtifacts?.find(row => row.name === name && row.version === active.dshGeneration)
   const group = packageGroups.get(name)
   const host = hostProvided.get(name)
   const declarations = declaredVersions(name, group)
@@ -181,7 +183,7 @@ const npmTargets = npmNames.map(name => {
   const fallbackVersions = [...new Set((packageRowsByNameVersion.size > 0 ? [...packageRowsByNameVersion.keys()] : [])
     .filter(identity => identity.startsWith(`${name}@`))
     .map(identity => identity.slice(name.length + 1)))].sort(compareVersions)
-  const baselineVersion = lockVersions[0] ?? artifact?.version ?? fallbackVersions.at(-1) ?? (host?.name.startsWith('@deepseek-ai/') ? provenance.dshGeneration : null)
+  const baselineVersion = lockVersions[0] ?? artifact?.version ?? fallbackVersions.at(-1) ?? (host?.name.startsWith('@deepseek-ai/') ? active.dshGeneration : null)
   const lockArtifact = lockedArtifactFor(name, baselineVersion)
   const integrity = lockArtifact.integrity ?? artifactBaselines.get(`${name}@${baselineVersion}`)?.integrity ?? null
   return {
@@ -206,11 +208,11 @@ const npmTargets = npmNames.map(name => {
 const findings = []
 const addFinding = (severity, kind, message, extra = {}) => findings.push({ severity, kind, message, ...extra })
 const baseline = {
-  candidate: provenance.workbenchVersion,
-  dshGeneration: provenance.dshGeneration,
+  candidate: coreManifest.version,
+  dshGeneration: active.dshGeneration,
   upstreamTag: baselineTag,
   upstreamCommit: baselineCommit,
-  lockfileDigest: provenance.digests.lockfile,
+  lockfileDigest: createHash('sha256').update(lockText).digest('hex'),
   scannedPackages: npmTargets.length,
   packagesWithPinnedIntegrity: npmTargets.filter(row => row.baselineIntegrity).length,
   packagesWithoutPinnedIntegrity: npmTargets.filter(row => !row.baselineIntegrity).map(row => ({ name: row.name, baselineVersion: row.baselineVersion, baselineSource: row.baselineSource })),
@@ -319,9 +321,9 @@ if (offline) {
     }
     const candidates = tags.flatMap(tag => {
       const match = tag?.match(/^dsh-v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/u)
-      return match && compareVersions(match[1], provenance.dshGeneration) > 0 ? [{ tag, version: match[1] }] : []
+      return match && compareVersions(match[1], active.dshGeneration) > 0 ? [{ tag, version: match[1] }] : []
     }).sort((left, right) => compareVersions(left.version, right.version))
-    const latest = candidates.at(-1) ?? { tag: baselineTag, version: provenance.dshGeneration }
+    const latest = candidates.at(-1) ?? { tag: baselineTag, version: active.dshGeneration }
     report.github.latestTag = latest.tag
     const latestResolved = latest.tag === baselineTag ? baselineResolved : resolveTag(latest.tag)
     report.github.latestCommit = latestResolved

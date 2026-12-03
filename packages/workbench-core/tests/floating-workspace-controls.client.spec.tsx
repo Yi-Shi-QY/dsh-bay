@@ -3,14 +3,19 @@ import type { ComponentProps } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WorkbenchFloatingWorkspace } from '../src/foundation/WorkbenchFloatingWorkspace.tsx'
-import { createFloatingWorkspaceRuntime } from '../src/client/floating-workspace-runtime.ts'
+import { createFloatingWorkspaceRuntime, floatingInstanceKey } from '../src/client/floating-workspace-runtime.ts'
+import { registerWorkbenchNativeTabTitle } from '../src/client/native-tab-title-registry.tsx'
 import { defaultLayout } from '../src/foundation/model.ts'
 import type { ConversationTabStatusSource, ConversationTabStatus } from '../src/client/conversation-tab-status.ts'
+import { SidebarRightTabRegistry } from '@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tab-registry.ts'
+import { readWorkbenchSidebarCatalog } from '../src/client/sidebar-compatibility.ts'
+import type { WorkbenchEditorCatalogRow } from '../src/foundation/catalog.ts'
 
 vi.mock('../src/foundation/WorkbenchFrame.tsx', () => ({ MemoizedEditor: () => null, WorkbenchFloatingMenu: () => null, PendingSessionBindingPicker: () => null }))
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-function setup(bayAgent?: ComponentProps<typeof WorkbenchFloatingWorkspace>['bayAgent'], conversationStatus?: ConversationTabStatusSource, policy?: ComponentProps<typeof WorkbenchFloatingWorkspace>['policy']) {
+function setup(bayAgent?: ComponentProps<typeof WorkbenchFloatingWorkspace>['bayAgent'], conversationStatus?: ConversationTabStatusSource,
+  policy?: ComponentProps<typeof WorkbenchFloatingWorkspace>['policy'], additionalEditors: readonly WorkbenchEditorCatalogRow[] = []) {
   vi.stubGlobal('PointerEvent', MouseEvent)
   const runtime = createFloatingWorkspaceRuntime()
   runtime.setSurface(true, 'one')
@@ -31,7 +36,7 @@ function setup(bayAgent?: ComponentProps<typeof WorkbenchFloatingWorkspace>['bay
   layout.root.id = 'target'; layout.root.tabs = []; delete layout.root.activeTabId
   const pin = vi.fn(async () => true)
   const content = (selectedAreaBinding?: { workspaceId: string; sessionId: string }) => <WorkbenchFloatingWorkspace runtime={runtime} bayAgent={bayAgent} workbenchId="one" canvasRef={{ current: canvas }} visible selectedAreaBinding={selectedAreaBinding}
-    editors={[{ id: 'workbench.conversation', scope: 'session', label: '对话', icon: 'message' }]} hidden={[]} extensionAccess={{} as never} frame={frame} layout={layout} policy={policy} commit={() => true} pin={pin}
+    editors={[{ id: 'workbench.conversation', scope: 'session', label: '对话', icon: 'message' }, ...additionalEditors]} hidden={[]} extensionAccess={{} as never} frame={frame} layout={layout} policy={policy} commit={() => true} pin={pin}
     sessionMarkers={{ project: { first: { label: 'A', accentToken: 'accent-1', customized: false }, second: { label: 'B', accentToken: 'accent-2', customized: false } } }} />
   const view = render(content(), { container: canvas.appendChild(document.createElement('div')) })
   return { runtime, pin, header, body, area, canvas, view, layout, selectArea: (sessionId?: string) => view.rerender(content(sessionId ? { workspaceId: 'project', sessionId } : undefined)) }
@@ -41,6 +46,50 @@ const openPlacement = () => {
   fireEvent.click(screen.getByRole('button', { name: '浮动工作区菜单' }))
   fireEvent.click(screen.getByRole('button', { name: '放入区域' }))
 }
+
+it('renders the native title artwork on the owning floating tab and restores its catalog icon on unload', () => {
+  const Icon = () => <svg aria-hidden="true" data-testid="entry-artwork" />
+  const { runtime } = setup(undefined, undefined, undefined, [{ id: 'community', scope: 'root', label: 'Community', nativeIcon: Icon }])
+  act(() => { runtime.open('one', { id: 'community-tab', editorId: 'community', editorScope: 'root', lastKnownTitle: 'Community', state: {} }) })
+  const original = screen.getByTestId('entry-artwork').closest('[role=tab]')!
+  let remove = () => {}
+  try {
+    act(() => {
+      remove = registerWorkbenchNativeTabTitle(floatingInstanceKey('one', 'community-tab'),
+        () => <><svg aria-hidden="true" data-testid="title-artwork" />Community details</>)
+    })
+    expect(screen.getByTestId('title-artwork').closest('[role=tab]')).toBe(original)
+    expect(original.querySelector('[data-workbench-native-tab-title]')?.textContent).toBe('Community details')
+  } finally { act(remove) }
+  expect(screen.queryByTestId('title-artwork')).toBeNull()
+  expect(screen.getByTestId('entry-artwork').closest('[role=tab]')).toBe(original)
+})
+
+it('applies community page instance rules when two opens arrive before React repaints', () => {
+  const registry = new SidebarRightTabRegistry({ effect: (apply: () => () => void) => apply() } as never)
+  const definitions = [
+    { id: 'community.panel', kind: 'panel', title: () => 'Panel' },
+    { id: 'community.scratch', kind: 'scratch', title: () => 'Scratch', multiple: true },
+  ]
+  definitions.forEach(definition => registry.register(definition))
+  const editors = readWorkbenchSidebarCatalog({
+    sidebarRightTabs: registry,
+    slots: { entriesOfSlot: () => definitions.map(({ id }) => ({ options: { key: id }, module: id })) },
+  } as never)
+  const { runtime } = setup(undefined, undefined, undefined, editors)
+  const request = { workbenchId: 'one', sourceId: 'first', binding: { sessionId: 'first', workspaceId: 'project' } }
+  act(() => {
+    for (const kind of ['panel', 'scratch']) {
+      expect(runtime.route?.({ ...request, kind, options: { floating: true, params: { selection: 'initial' } } })).toBe(true)
+      expect(runtime.route?.({ ...request, kind, options: { floating: true, params: { selection: 'latest' } } })).toBe(true)
+    }
+  })
+  const tabs = [...runtime.instances.values()].map(row => row.tab)
+  const panels = tabs.filter(tab => tab.editorId === editors.find(editor => editor.label === 'Panel')?.id)
+  expect(panels).toHaveLength(1)
+  expect(panels[0]?.state).toMatchObject({ sidebarEntryId: 'community.panel', nativeParams: { selection: 'latest' } })
+  expect(tabs.filter(tab => tab.editorId === editors.find(editor => editor.label === 'Scratch')?.id)).toHaveLength(2)
+})
 
 it('previews the chosen area and split without moving until confirmed', async () => {
   const { layout, selectArea, pin, runtime, area } = setup()

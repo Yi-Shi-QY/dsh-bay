@@ -124,9 +124,10 @@
   max-width: 110px;
 }
 
-.tab > svg {
-  flex-shrink: 0;
-}
+.tab > .tabGlyph { display: grid; place-items: center; flex: 0 0 16px; }
+.tab:has(.tabLabel[data-workbench-native-tab-title] :is(svg, img)) > .tabGlyph { display: none; }
+.tabLabel :is(svg, img) { vertical-align: middle; }
+.tabLabel[data-workbench-native-tab-title] > :is(svg, img, span:has(> svg, > img)):first-child { margin-inline-end: 4px; }
 
 .tab > button {
   width: 22px;
@@ -530,12 +531,6 @@
   color: var(--dsw-alias-label-primary, CanvasText);
   font-weight: 600;
   z-index: 46;
-}
-
-.tab > svg {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
 }
 
 .window {

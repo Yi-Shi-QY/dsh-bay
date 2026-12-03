@@ -671,7 +671,7 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
       ? <SessionProvider session={reference}>{content}</SessionProvider>
       : <>{header}{content}</>
     const scopeRef = useRef<HTMLDivElement>(null)
-    return <div ref={scopeRef} data-workbench-native-conversation={view} data-workbench-session-id={owner.sessionId} data-workbench-conversation-ready={presentation.phase !== 'settling'} style={{ position: 'relative', display: 'flex', minHeight: 0, height: '100%', flexDirection: 'column' }}>
+    return <div ref={scopeRef} data-workbench-native-conversation={view} data-workbench-session-id={owner.sessionId} data-workbench-conversation-instance={owner.instanceId} data-workbench-conversation-binding={owner.bindingGeneration ?? 0} data-workbench-conversation-ready={presentation.phase !== 'settling'} style={{ position: 'relative', display: 'flex', minHeight: 0, height: '100%', flexDirection: 'column' }}>
       {view === 'chat' ? <SharePresenceBar ctx={ctx} owner={owner} binding={reference.binding} scopeRef={scopeRef} session={session as SessionSnapshot} conversation={conversation} /> : null}
       <WorkbenchPageTransition loading={presentation.phase === 'settling'} label={view === 'trajectory' ? t('conversation.trace') : owner.instanceId === 'bay-agent-main' ? 'Bay Agent' : t('editor.workbench.conversation')} icon={view === 'trajectory' ? 'trajectory' : 'message'}>{renderedContent}</WorkbenchPageTransition>
     </div>
@@ -722,6 +722,30 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
       openConversationResourceRef.current?.(address, placement, source) ?? 'native-fallback', [])
     const openNativeTabRef = useRef(owner.openNativeTab)
     openNativeTabRef.current = owner.openNativeTab
+    const onOpenSidebarTab = useCallback((kind: string, options?: Record<string, unknown>) => {
+      openNativeTabRef.current?.(kind, options)
+    }, [])
+    const sidechatOwner = useRef(owner)
+    sidechatOwner.current = owner
+    const captureSidechatOrigin = useCallback(() => {
+      const source = sidechatOwner.current
+      if (source.canOpenSidebarTab === undefined) return undefined
+      const isCurrent = () => {
+        const current = sidechatOwner.current
+        return current.sessionId === source.sessionId && current.areaId === source.areaId
+          && current.instanceId === source.instanceId && current.bindingGeneration === source.bindingGeneration
+          && current.canOpenSidebarTab?.('sidechat') === true
+      }
+      return {
+        allowed: source.canOpenSidebarTab('sidechat'),
+        isCurrent,
+        source,
+      }
+    }, [])
+    const sidechatOrigin = useCallback(() => {
+      const origin = captureSidechatOrigin()
+      return origin && { ...origin, open: (address: string) => origin.source.openConversationResource?.(address, { floating: false }) }
+    }, [captureSidechatOrigin])
     const stateRef = useRef(owner.state); stateRef.current = owner.state
     const readInspectCallId = useCallback(() => {
       const state = stateRef.current as { nativeParams?: { inspectCallId?: unknown } } | null
@@ -741,10 +765,12 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
         sessionReference: reference,
         scopeKey: owner.runtimeIdentity ?? `${owner.areaId ?? 'area'}:${owner.instanceId}`,
         onOpenResource,
+        onOpenSidebarTab,
         onInspectCall,
         readInspectCallId,
         enableCompactionPreview: view === 'chat',
-      }), [ctx, onInspectCall, owner.areaId, owner.instanceId, onOpenResource, owner.sessionId, reference, view])
+        ...(view === 'chat' && owner.canOpenSidebarTab !== undefined ? { sidechatOrigin } : {}),
+      }), [ctx, onInspectCall, owner.areaId, owner.instanceId, owner.canOpenSidebarTab !== undefined, onOpenResource, onOpenSidebarTab, owner.sessionId, reference, sidechatOrigin, view])
     useNativeRendererLifetime(nativeRenderer)
     if (error) return <div role="alert"><p>{t('editor.couldNotConnectToThisConversation')}{error}</p><button type="button" onClick={() => setRetry(value => value + 1)}>{t('editor.reconnectConversation')}</button></div>
     if (!reference) return <WorkbenchPageLoading label={view === 'trajectory' ? t('conversation.trace') : owner.instanceId === 'bay-agent-main' ? 'Bay Agent' : t('editor.workbench.conversation')} icon={view === 'trajectory' ? 'trajectory' : 'message'} />

@@ -232,13 +232,13 @@ it('shares native operations through one Host grant and invalidates execution on
   expect(await f.step([], 1)).toEqual({ kind: 'reject' })
 })
 
-it('lets a read-only guest use a mounted read-effect AgentKit tool without extra approval', async () => {
+it('denies guest access to AgentKit tools even when they declare read effects', async () => {
   const f = await fixture({ services: { workbenchAgentKit: { effectForName: (name: string) => name === 'workbench_quote_lookup' ? 'read' : undefined } } })
   await f.step([f.message('guest')])
   const exec = f.tool('workbench_quote_lookup', { quoteId: 'q-1' })
-  expect(await f.hooks.get('tools/pre-execute')!(exec, async () => ({ kind: 'allow' }))).toEqual({ kind: 'allow' })
+  expect(await f.hooks.get('tools/pre-execute')!(exec, async () => ({ kind: 'allow' }))).toMatchObject({ kind: 'deny' })
   expect(f.transport.pending('one')).toHaveLength(0)
-  expect(f.guards[0]!(exec)).toBeUndefined()
+  expect(f.guards[0]!(exec)).toBeTypeOf('string')
 })
 
 it('fences native owner mutation routes while preserving unrelated native Sessions', async () => {

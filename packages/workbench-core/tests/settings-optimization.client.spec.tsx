@@ -29,6 +29,9 @@ function setup(overrides: Partial<WorkbenchCoreSettingsSectionProps> = {}, home 
   const view = render(home ? <WorkbenchHomeCenter {...props} directory={directory} workbenchSettings={f.source} onOpenWorkbench={async id => { await directory.openAndSelect(id) }} onCreated={() => {}} /> : <WorkbenchCoreSettingsSection {...props} />)
   return { ...f, view, props, directory, close, requestClose: () => closeRequest() }
 }
+function openCatalogItem(view: ReturnType<typeof setup>['view'], title: string) {
+  fireEvent.click(view.getByRole('button', { name: title, exact: true }))
+}
 describe('settings product interactions', () => {
   it('creates, assigns, renames and deletes an extension folder without changing the extension or existing workbenches', async () => {
     const { view, source } = setup()
@@ -38,13 +41,19 @@ describe('settings product interactions', () => {
     fireEvent.click(view.getByRole('button', { name: '新建分类' }))
     await waitFor(() => expect(source.getSnapshot().value!.editorMenu?.folders).toHaveLength(1))
     const id = source.getSnapshot().value!.editorMenu!.folders[0]!.id
+    openCatalogItem(view, '笔记')
     fireEvent.change(view.getByRole('combobox', { name: '笔记 的菜单分类' }), { target: { value: id } })
     await waitFor(() => expect(source.getSnapshot().value!.editorMenu!.assignments['example.notes']).toBe(id))
+    fireEvent.click(view.getByRole('button', { name: '返回内页与扩展' }))
+    fireEvent.click(view.getByText('菜单分类文件夹'))
     fireEvent.click(view.getByRole('button', { name: '重命名分类 内容创作' }))
     fireEvent.change(view.getByRole('textbox', { name: '分类名称：内容创作' }), { target: { value: '知识管理' } })
     fireEvent.click(view.getByRole('button', { name: '保存名称' }))
     await waitFor(() => expect(source.getSnapshot().value!.editorMenu!.folders[0]!.name).toBe('知识管理'))
+    openCatalogItem(view, '笔记')
     expect((view.getByRole('combobox', { name: '笔记 的菜单分类' }) as HTMLSelectElement).value).toBe(id)
+    fireEvent.click(view.getByRole('button', { name: '返回内页与扩展' }))
+    fireEvent.click(view.getByText('菜单分类文件夹'))
     fireEvent.click(view.getByRole('button', { name: '删除分类 知识管理' }))
     await waitFor(() => expect(source.getSnapshot().value!.editorMenu).toEqual({ folders: [], assignments: {} }))
     expect(source.getSnapshot().value!.workbenches).toEqual(previousWorkbenches)
@@ -74,8 +83,8 @@ describe('settings product interactions', () => {
     expect(view.getByLabelText('显示 笔记 添加入口')).toBeTruthy()
     expect(view.queryByLabelText('显示 计划 添加入口')).toBeNull()
     const plan = view.getByText('计划', { selector: 'strong' }).closest('article')
-    expect(plan?.textContent).toContain('打开方式: 从具体内容打开')
-    expect(plan?.textContent).toContain('所需上下文: 需要对话')
+    expect(plan?.textContent).toContain('从具体内容打开')
+    expect(plan?.textContent).toContain('需要对话')
     expect(writes).toEqual([])
   })
   it('shows a unified catalog with working entry switches and no permissions view', async () => {
@@ -127,6 +136,15 @@ describe('settings product interactions', () => {
     fireEvent.change(view.getByRole('searchbox'), { target: { value: 'example.pet.settings' } })
     expect(view.getByRole('switch', { name: '在工作台启用 @example/pet' })).toBeTruthy()
     expect(view.queryByRole('switch', { name: '显示 笔记 添加入口' })).toBeNull()
+    openCatalogItem(view, 'example.pet')
+    const back = view.getByRole('button', { name: '返回内页与扩展' })
+    expect(document.activeElement).toBe(back)
+    expect(view.getByRole('heading', { name: 'example.pet' })).toBeTruthy()
+    expect(view.queryByRole('searchbox')).toBeNull()
+    fireEvent.click(back)
+    expect((view.getByRole('searchbox') as HTMLInputElement).value).toBe('example.pet.settings')
+    expect(view.getByRole('button', { name: '扩展', exact: true }).getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(view.getByRole('button', { name: 'example.pet', exact: true }))
   })
   it('allows revoking a stored permission while the plugin is offline, with inline impact confirmation', async () => {
     const setExtensionAllowed = vi.fn(async () => ({ status: 'committed' as const, revision: 3 }))
@@ -150,6 +168,25 @@ describe('settings product interactions', () => {
     await waitFor(() => expect(setExtensionAllowed).toHaveBeenCalledWith({
       packageName: '@example/notes', moduleId: 'example.notes', apiVersion: 1, editorIds: ['example.notes'],
     }, false))
+  })
+  it('shows DSH sidebar plugin status and the restore action without a second enable switch', async () => {
+    const extension = { key: 'sidebar-plugin', packageName: '@example/sidebar-plugin', moduleId: 'sidebar-plugin', apiVersion: 1,
+      editorIds: ['sidebar-plugin.page'], availability: 'not-allowed' as const, allowed: false, followsDsh: true as const,
+      contractFingerprint: 'a'.repeat(32), detail: '此内页已设为仅在 DSH 侧栏使用。' }
+    const snapshot = { status: 'ready' as const, extensions: [extension] }
+    const setExtensionAllowed = vi.fn(async () => ({ status: 'committed' as const, revision: 2 }))
+    const { view } = setup({
+      extensionRegistry: { getSnapshot: () => snapshot, subscribe: () => () => {}, refresh: async () => {}, dispose: () => {}, catalog: { getSnapshot: () => [], subscribe: () => () => {} } },
+      workbenchDirectory: { setExtensionAllowed } as unknown as WorkbenchCoreSettingsSectionProps['workbenchDirectory'],
+    })
+    expect(view.getByText('仅在 DSH 侧栏使用')).toBeTruthy()
+    expect(view.queryByRole('switch', { name: '在工作台启用 @example/sidebar-plugin' })).toBeNull()
+    openCatalogItem(view, 'sidebar-plugin')
+    fireEvent.click(view.getByRole('button', { name: '恢复跟随 DSH' }))
+    await waitFor(() => expect(setExtensionAllowed).toHaveBeenCalledWith({
+      packageName: extension.packageName, moduleId: extension.moduleId, apiVersion: 1,
+      editorIds: extension.editorIds, contractFingerprint: extension.contractFingerprint,
+    }, true))
   })
   it.each(['confirmation-required', 'ready'] as const)('requires explicit permission for a %s extension', async availability => {
     const setExtensionAllowed = vi.fn(async () => ({ status: 'committed' as const, revision: 2 }))
@@ -180,6 +217,7 @@ describe('settings product interactions', () => {
     })
     fireEvent.click(view.getByRole('button', { name: '需要处理', exact: true }))
     expect(view.getAllByRole('article')).toHaveLength(1)
+    openCatalogItem(view, 'old')
     expect(view.getByText('需要更新扩展版本。')).toBeTruthy()
     const toggle = view.getByRole('switch', { name: '在工作台启用 @example/old' })
     expect(toggle.hasAttribute('disabled')).toBe(true)
@@ -195,6 +233,7 @@ describe('settings product interactions', () => {
       openCreator,
     })
     fireEvent.click(view.getByRole('button', { name: '需要处理', exact: true }))
+    openCatalogItem(view, 'old')
     const repair = [...view.container.querySelectorAll('button')].find(button => button.textContent?.includes('创造模式中修复'))
     expect(repair).toBeTruthy()
     expect(repair?.querySelector('svg')).toBeTruthy()
@@ -220,6 +259,7 @@ describe('settings product interactions', () => {
       openCreator,
     })
     fireEvent.click(view.getByRole('button', { name: '需要处理', exact: true }))
+    openCatalogItem(view, 'old')
     const repair = [...view.container.querySelectorAll('button')].find(button => button.textContent?.includes('在创造模式中修复'))
     fireEvent.click(repair!)
     await waitFor(() => expect(view.getByRole('alert').textContent).toContain('修复区域创建失败'))
@@ -232,6 +272,7 @@ describe('settings product interactions', () => {
     const { view, close } = setup({ openCreator,
       extensionRegistry: { getSnapshot: () => snapshot, subscribe: () => () => {}, refresh: async () => {}, dispose: () => {}, catalog: { getSnapshot: () => [], subscribe: () => () => {} } },
     })
+    openCatalogItem(view, 'old')
     const button = view.getByRole('button', { name: '在创造模式中修复' })
     fireEvent.click(button); fireEvent.click(button)
     expect(openCreator).toHaveBeenCalledTimes(1)

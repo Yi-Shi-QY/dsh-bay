@@ -25,7 +25,11 @@ export interface CompleteExtensions {
   install(extensions: CompleteExtensionLock[], directory: string, jobId: string, signal?: AbortSignal): Promise<{ restartRequired: boolean; transactionId?: string; consents?: Record<string, WorkbenchExtensionConsentV1> }>
   /** Every inner-page extension that would stop `collect`, listed instead of failing on the first. */
   exportProblems?(record: WorkbenchRecordV2, platform: CompletePlatform): Promise<WorkbenchBundleExtensionProblemV1[]>
-  inspectCandidate?(file: string, kind: 'source' | 'artifact', signal?: AbortSignal): Promise<{ dependency: NonNullable<CompleteExtensionLock['distribution']>; platforms: CompletePlatform[] }>
+  inspectCandidate?(file: string, kind: 'source' | 'artifact', signal?: AbortSignal): Promise<{
+    dependency: NonNullable<CompleteExtensionLock['distribution']>
+    platforms: CompletePlatform[]
+    sidebarEditorIds: string[]
+  }>
   verifyEmbedded?(bytes: Uint8Array, lock: CompleteExtensionLock, platform: CompletePlatform): Promise<void>
 }
 
@@ -85,7 +89,11 @@ export function createCompleteExtensions(options: HostDistributionOptions, migra
         ? await prepareDistributionArtifact(file, options.peerAvailable, { allowForbiddenIdentity: true })
         : await inspectDistributionArtifact(await readFile(file, { signal }), options.peerAvailable, { allowForbiddenIdentity: true })
       signal?.throwIfAborted()
-      return { dependency, platforms: platformDeclaration(JSON.parse(files.get('package.json')!.toString('utf8'))) }
+      const manifest = inspectDistributionManifest(JSON.parse(files.get('package.json')!.toString('utf8')))
+      const sidebarEditorIds = manifest.dsh.workbench.editors!
+        .filter(editor => editor.presentation?.sidebar === true && editor.requiredBinding !== 'workspace')
+        .map(editor => editor.editorId)
+      return { dependency, platforms: platformDeclaration(manifest), sidebarEditorIds }
     },
     async exportProblems(record, platform) {
       const editors = completeExternalEditors(record)

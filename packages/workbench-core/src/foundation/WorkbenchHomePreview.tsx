@@ -20,7 +20,7 @@ export function WorkbenchHomePreview({ node, editors, onSelectArea }: { node: Wo
     onClick={() => onSelectArea?.(node.areaId)} onKeyDown={event => { if (onSelectArea && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onSelectArea(node.areaId) } }}>
     <div className={css.previewTabs}>{node.moduleHistory.length ? node.moduleHistory.slice(0, 5).map(page => <span key={page.moduleInstanceId} data-selected={page === selected || undefined} />) : <span />}</div>
     <div className={css.previewBody}>
-      <span className={css.previewIcon}>{selected ? <WorkbenchEditorIcon name={presentation.icon} iconSvg={presentation.iconSvg} /> : <IconPanelLeftOutlineMedium size={20} />}</span>
+      <span className={css.previewIcon}>{selected ? <WorkbenchEditorIcon name={presentation.icon} iconSvg={presentation.iconSvg} nativeIcon={presentation.nativeIcon} /> : <IconPanelLeftOutlineMedium size={20} />}</span>
       <span>{editor?.label ?? selected?.lastKnownTitle ?? t('home.emptyArea')}</span>
     </div>
   </div>

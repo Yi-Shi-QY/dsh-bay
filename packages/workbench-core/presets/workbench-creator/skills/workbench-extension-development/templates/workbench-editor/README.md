@@ -2,7 +2,7 @@
 
 ## v0.1 项目身份与实例生命周期
 
-Core 兼容范围为 `0.1.3-dsh-alpha.3.1`。模板扩展自身保留独立的 `0.1.0` 版本，不能把它误当成 Core 版本。
+Core 兼容范围为 `0.1.3-dsh-alpha.3.2`。模板扩展自身保留独立的 `0.1.0` 版本，不能把它误当成 Core 版本。
 
 - 声明 `presentation.floating: false` 可禁止浮窗；缺少完整绑定及生命周期声明的内页不能在浮窗运行。
 - `owner.projectId` 是项目持久身份；`owner.areaId` 只是展示位置。关闭 Area 后 Project 保留，重新打开显示概览，不自动恢复扩展内页。两个 Area 共享项目时背景和记忆共享，内页视图状态独立。全局页或 Main 可无 projectId，不能退回用 areaId 猜测。
@@ -18,7 +18,9 @@ Core 兼容范围为 `0.1.3-dsh-alpha.3.1`。模板扩展自身保留独立的 `
 
 完整字段、生命周期、身份校验、权限和验收要求见[Workbench 容器内页扩展插件开发规范](../../WORKBENCH-CONTAINER-INNER-PAGE-EXTENSION-SPEC.zh.md)。
 
-这是一个可安装的 DSH UI Plugin 起点。默认 `client.js` 注册一个不需要 Session 的 `workbench.editor.root` 内页，展示 Core 传入的 Area owner，并把一个小型 JSON 状态交给 Core 保存。需要跟随区域内具体对话的扩展应使用相邻 `templates/workbench-editor-variants/session-client.js` 变体：复制它覆盖 `client.js`，同时把 `package.json` 的 `scope`、`editors[].scope` 和运行时声明改成 `session`，保留 `binding.sharing: 'independent'`。这样一个区域可以有多个不同对话，每个内页只跟随 Core 传入的那个 Session。变体不放在可直接安装的模板目录中，因为 Host 会按 `runtimeFiles` 拒绝未声明的额外文件。
+默认 `client.js` 注册一个独立内页。`declaration.presentation.sidebar: true` 已同时写入运行时声明和 `package.json`，安装并授权后可从工作台「添加内页」和普通 DSH 右侧栏「新标签页」打开。两个入口复用同一个编辑器及图标。「标记已读」演示当前实例的状态更新。
+
+需要具体对话时，用相邻的 [Session 变体](../workbench-editor-variants/session-client.js) 覆盖 `client.js`，同步修改 `package.json` 的模块 scope 和完整 editor 声明，包括 `requiredBinding`、`binding`、`presentation`、标题和生命周期。两个界面均使用 owner 提供的 `sessionId`，普通侧栏可能没有 `workspaceId`。项目或 Workbench 专属页可以在两个声明位置都关闭 `presentation.sidebar`。
 
 复制本目录到工作区后，必须同时替换以下身份：
 
@@ -48,6 +50,7 @@ ctx.slots.inject('workbench.editor.session', () => ctx.slots.register({
     scope: 'session',
     label: '示例内页',
     requiredBinding: 'session',
+    presentation: { floating: false, sidebar: true },
     binding: { requirement: 'session', unbound: 'pending', sharing: 'independent' },
     state: { schemaVersion: 1, maxBytes: 16 * 1024, restore: 'if-valid', share: 'portable' },
     runtime: { background: 'pause', collapsed: 'dispose', reacquire: 'on-visible' },
@@ -56,13 +59,13 @@ ctx.slots.inject('workbench.editor.session', () => ctx.slots.register({
     moduleId: 'workbench.editor-example',
     apiVersion: 1,
     editorIds: ['workbench.example'],
-    coreCompatibility: '0.1.3-dsh-alpha.3.1',
+    coreCompatibility: '0.1.3-dsh-alpha.3.2',
     dshGeneration: '0.2.3-alpha.3',
   } } }),
 }, Editor))
 ```
 
-即使改成 Session 内页，也只能读取 Core 传入的精确 Workspace/Session 身份；不能通过全局当前 Session 猜测绑定，也不要在打开内页时创建 Session。
+Session 内页使用 Core 传入的 `owner.sessionId`，仅在存在时读取 `owner.workspaceId`。发起跳转或关闭时使用当前实例的 owner 动作。
 
 声明本身的最小差异是：
 
@@ -83,6 +86,8 @@ binding: { requirement: 'session', unbound: 'pending', sharing: 'independent' }
 
 准备制品只收集发布清单中的文件，不打包整个工程，不运行构建命令。运行依赖须已打入产物；宿主 peer 使用精确版本。禁止安装脚本、凭据、本机路径、源码工程及会话记录。应分别测试多个后台标签的配置往返、无状态处理器、缺失依赖及错误状态。
 
+制作最终 `.tgz` 时，将 `runtimeFiles` 中的文件按原路径复制到暂存目录的 `package/` 下，再打包这个目录。示例模板的 `README.md` 是开发文档，普通 npm 打包会自动把它带进去，因此发布时从精确清单暂存。对最终制品再次运行 `workbench_package_check`。
+
 将目录作为持久 Bundle 安装到测试 Profile 后，先验证扩展制品可被离线收集，再通过完整工作台 V6 导出验证实际嵌入与资源关系。接收方按恢复报告处理 DSH 插件安装/启用、Workbench 许可及重启注册，再验证内页状态。完整包负责根目录文件、持久 Project、原生 Session、附件、背景、记忆和任务关系；扩展制品本身不携带模型、凭据、工作台文件或 Session transcript。只导出布局与扩展不能代替完整迁移验收。
 
 ## v0.1 开发验收最小路径
@@ -92,8 +97,10 @@ binding: { requirement: 'session', unbound: 'pending', sharing: 'independent' }
 → 选择 root 工具或 session 内页变体
 → 用 pinned DSH/Core 运行类型检查和扩展合同测试
 → prepareDistributionArtifact 验证 runtimeFiles、依赖闭包和摘要
+→ 使用 Creator 的 workbench_package_check 对源码和最终 .tgz 启用 requireSidebar
 → 在隔离 DSH Profile 安装/启用并重启
 → 在 Workbench 明确允许扩展
+→ 在工作台和普通 DSH 右侧栏打开内页，检查图标、正文和「标记已读」
 → 在一个 Area 创建至少三个独立 Session 并分别添加内页
 → 导出 V6 完整工作台包，确认包含所需离线扩展制品
 → 在干净接收环境导入，确认项目目录、Session 和内页状态恢复

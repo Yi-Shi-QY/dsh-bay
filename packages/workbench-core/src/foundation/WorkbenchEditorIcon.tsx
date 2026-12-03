@@ -1,11 +1,38 @@
+import { Component, Suspense, type ReactNode } from 'react'
 import { normalizeWorkbenchEditorSvgIcon, type WorkbenchEditorSvgIconV1 } from './workbench-editor-icons.ts'
-import { normalizeWorkbenchEditorIconName } from './catalog.ts'
+import { normalizeWorkbenchEditorIconName, type WorkbenchEditorPresentation } from './catalog.ts'
+
+type NativeIcon = NonNullable<WorkbenchEditorPresentation['nativeIcon']>
+
+class NativeIconBoundary extends Component<{ icon: NativeIcon; size: number; fallback: ReactNode }, { icon: NativeIcon; failed: boolean }> {
+  state = { icon: this.props.icon, failed: false }
+
+  static getDerivedStateFromProps({ icon }: { icon: NativeIcon }, state: { icon: NativeIcon }) {
+    return icon === state.icon ? null : { icon, failed: false }
+  }
+
+  static getDerivedStateFromError() { return { failed: true } }
+
+  render() {
+    const { icon: Icon, size, fallback } = this.props
+    return this.state.failed ? fallback : <Suspense fallback={fallback}><span aria-hidden="true" data-workbench-native-icon=""><Icon size={size} /></span></Suspense>
+  }
+}
 
 /** One theme-inheriting line-icon set shared by frame and settings surfaces. */
-export function WorkbenchEditorIcon({ name, iconSvg }: { name: string; iconSvg?: WorkbenchEditorSvgIconV1 | undefined }) {
+export function WorkbenchEditorIcon({ name, iconSvg, nativeIcon, size }: {
+  name: string
+  iconSvg?: WorkbenchEditorSvgIconV1 | undefined
+  nativeIcon?: NativeIcon | undefined
+  size?: number
+}) {
+  if (nativeIcon !== undefined) return <NativeIconBoundary icon={nativeIcon} size={size ?? 16}
+    fallback={<WorkbenchEditorIcon name={name} iconSvg={iconSvg} {...(size === undefined ? {} : { size })} />} />
   const icon = normalizeWorkbenchEditorIconName(name) ?? 'extension'
   const common = {
     viewBox: '0 0 24 24',
+    width: size,
+    height: size,
     'aria-hidden': true,
     focusable: false,
     fill: 'none',

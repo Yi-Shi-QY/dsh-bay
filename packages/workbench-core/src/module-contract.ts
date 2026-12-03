@@ -47,7 +47,7 @@ export interface WorkbenchConversationResourceBindingV1 {
  * mounts their editor.
  */
 export interface WorkbenchEditorDeclarationV1 {
-  readonly presentation?: { readonly floating?: boolean }
+  readonly presentation?: { readonly floating?: boolean; readonly sidebar?: boolean }
   readonly editorId: string
   readonly scope: WorkbenchEditorScopeV1
   readonly label: string
@@ -110,7 +110,9 @@ export function workbenchEditorDeclarationFailureV1(
   }
   const runtime = declaration.runtime
   if (declaration.presentation !== undefined && (typeof declaration.presentation !== 'object' || declaration.presentation === null
-    || Array.isArray(declaration.presentation) || declaration.presentation.floating !== undefined && typeof declaration.presentation.floating !== 'boolean')) return 'presentation.floating 必须为布尔值。'
+    || Array.isArray(declaration.presentation)
+    || declaration.presentation.floating !== undefined && typeof declaration.presentation.floating !== 'boolean'
+    || declaration.presentation.sidebar !== undefined && typeof declaration.presentation.sidebar !== 'boolean')) return 'presentation 的显示选项必须为布尔值。'
   if (typeof runtime !== 'object' || runtime === null || Array.isArray(runtime)
     || !['keep', 'pause', 'dispose'].includes(runtime.background as string)
     || !['keep', 'pause', 'dispose'].includes(runtime.collapsed as string)

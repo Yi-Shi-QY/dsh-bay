@@ -16,6 +16,8 @@ describe('Workbench module source identity', () => {
     expect(workbenchCoreCompatibilitySatisfies('0.2.2-alpha.18.1', '>=0.2.2-alpha.18.0 <0.2.2-alpha.19.0')).toBe(true)
     expect(workbenchCoreCompatibilitySatisfies('0.2.2-alpha.18.1', '0.2.2-alpha.17.6')).toBe(false)
     expect(workbenchCoreCompatibilitySatisfies('0.2.2-alpha.18.1', '0.2.2-alpha.18.2')).toBe(false)
+    expect(workbenchCoreCompatibilitySatisfies('0.1.3-dsh-alpha.3.2', '0.1.3-dsh-alpha.3.1')).toBe(true)
+    expect(workbenchCoreCompatibilitySatisfies('0.1.3-dsh-alpha.3.2', '0.1.3-dsh-alpha.2.1')).toBe(false)
   })
 
   it('accepts explicit npm and git requests but rejects locators that can execute commands', () => {

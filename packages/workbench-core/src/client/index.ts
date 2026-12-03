@@ -146,7 +146,7 @@ export {
   WORKBENCH_CONVERSATION_SUITE_IDENTITY_SERVICE_NAME,
   WORKBENCH_CONVERSATION_SUITE_REGISTRAR_SERVICE_NAME,
 } from '../conversation-suite-contract.ts'
-import { applyWorkbenchCoreFoundation } from '../foundation/apply-core.ts'
+import { applyWorkbenchCoreFoundation, inject as foundationInject } from '../foundation/apply-core.ts'
 import { createWorkbenchBrowserDirectSourceInstallCommit, createWorkbenchBrowserSignedCatalogInstallCommit } from '../browser-module-install.ts'
 import { createWorkbenchModuleManager } from '../module-manager.ts'
 import { inspectWorkbenchClientInstallEnvironment } from './install-capabilities.ts'
@@ -167,10 +167,7 @@ export type {
 } from '../foundation/workbench-sidebar/generated/upstream/ui-workspace/contract/slots.ts'
 
 /** Core uses the same injected DSH faces as the frozen Workbench Frame. */
-export const inject = [
-  'connection', 'slots', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus', 'configForms', 'modules', 'locale', 'conversation',
-  'remote', 'remote.session', 'remote.settings', 'remote.agentPresets', 'remote.pluginInventory', 'remote.pluginManager', 'remote.workspaceFiles', 'webTerminals', 'sidebarRight', 'sidebarRightTabs', 'shortcuts', 'resources', 'contextMenus', 'theme', 'uiConversation', 'cordisInspect',
-] as const
+export const inject = foundationInject
 
 /**
  * Deliberately structural: importing the DSH Runtime type here would make the

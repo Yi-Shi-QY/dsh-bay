@@ -7,7 +7,8 @@ import { placementReason } from './area-identity.ts'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import { IconAgentPresetOutlineMedium, IconCloseOutlineMedium, IconPlusOutlineMedium, IconEllipsisOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { FloatingWorkspaceRuntime, FloatingRect, FloatingInstance } from '../client/floating-workspace-runtime.ts'
-import { clampFloatingRect, defaultFloatingRect } from '../client/floating-workspace-runtime.ts'
+import { clampFloatingRect, defaultFloatingRect, floatingInstanceKey, floatingRouteEventKey } from '../client/floating-workspace-runtime.ts'
+import { WorkbenchNativeTabLabel } from '../client/native-tab-title-registry.tsx'
 import { RetainedEditorTarget } from './FloatingWorkspaceContext.tsx'
 import { MemoizedEditor, PendingSessionBindingPicker, WorkbenchFloatingMenu, type WorkbenchFrameProps, type AreaContentCommandHandlersV1 } from './WorkbenchFrame.tsx'
 import { WorkbenchEditorPicker } from './WorkbenchEditorPicker.tsx'
@@ -17,7 +18,8 @@ import { buildWorkbenchAreaTabRows, conversationTabBinding, conversationTabUnava
 import { useConversationTabStatus } from '../client/use-conversation-tab-status.ts'
 import { WorkbenchTabStatus } from './WorkbenchTabStatus.tsx'
 import { WorkbenchTabTooltip } from './WorkbenchTabTooltip.tsx'
-import { selectableWorkbenchEditors, createFloatingEditorTab } from './editor-selection.ts'
+import { selectableWorkbenchEditors, createFloatingEditorTab, workbenchNativeNavigationState } from './editor-selection.ts'
+import { findWorkbenchSidebarRevealTab, getWorkbenchSidebarProjection, matchesSidebarImplementation, nativeSidebarRevealState, sidebarImplementationState } from '../client/sidebar-compatibility.ts'
 import { applyLayoutCommand, createSessionTab, groupsOf, tabsOf, type TabDocument, type SessionBindingV1, type DropEdge, type WorkbenchLayoutDocument } from './model.ts'
 import { workbenchNativeSidebarForKind } from '../client/native-sidebar-registry.ts'
 import { routeWorkbenchConversationResource, workbenchResourceMatchesSession, workbenchConversationResourceType } from '../client/workbench-resource-opener.ts'
@@ -206,35 +208,44 @@ export function WorkbenchFloatingWorkspace(props: Props) {
     } catch (error) { notice(error instanceof Error ? error.message : String(error)) }
     finally { row.busy = false; runtime.invalidate() }
   }
-  const open = (editor: WorkbenchEditorCatalogRow, binding?: SessionBindingV1, options?: Record<string, unknown>) => {
+  const open = (editor: WorkbenchEditorCatalogRow, binding?: SessionBindingV1, options?: Record<string, unknown>, sourceId?: string) => {
     if (!runtime.enabled || runtime.hasControl?.(workbenchId) === false || runtime.canUseEditor?.(workbenchId, editor.id) === false || !editor.declaration || editor.declaration.presentation?.floating === false) { notice(t('floating.unsupportedPage')); return false }
     const address = typeof options?.resourceAddress === 'string' ? options.resourceAddress : typeof options?.nativeContentId === 'string' ? options.nativeContentId : undefined
     const automatic = options?.trigger === 'automatic'
     const previousFocus = automatic && document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-    const eventKey = JSON.stringify([workbenchId, binding?.sessionId, editor.id, address, options?.eventId])
+    const eventKey = floatingRouteEventKey(workbenchId, sourceId, binding?.sessionId, editor.id, address, options)
     if (automatic && runtime.seenAutomatic.has(eventKey)) return true
     const resourceSource = options?.resourceSource as { sessionId?: string; parentSessionId?: string } | undefined
     const childResource = binding && resourceSource?.parentSessionId === binding.sessionId && resourceSource.sessionId && address && workbenchResourceMatchesSession(address, resourceSource.sessionId)
     if (binding && (runtime.validBinding ? !runtime.validBinding(binding) : !sessions[binding.sessionId as keyof typeof sessions] || archived.includes(binding.sessionId as never))) { notice(t('floating.originalConversationGone')); return false }
     if (binding && address && !workbenchResourceMatchesSession(address, binding.sessionId) && !childResource) { notice(t('floating.resourceMismatch')); return false }
-    const state = { ...(address ? { nativeContentId: address, resourceAddress: address } : {}), ...(options?.params === undefined ? {} : { nativeParams: options.params }) }
+    const projection = getWorkbenchSidebarProjection(editor)
+    const state = sidebarImplementationState(editor, { ...(address ? { nativeContentId: address, resourceAddress: address } : {}), ...(options?.params === undefined ? {} : { nativeParams: options.params }), ...workbenchNativeNavigationState(projection?.definition.kind ?? '', options?.params) } as TabDocument['state'])
     const failure = workbenchEditorStateFailureV1(state, editor.declaration)
     if (failure) { notice(failure); return false }
-    const matches = (tab: TabDocument) => tab.editorId === editor.id && tab.editorScope === editor.scope && tab.sessionId === binding?.sessionId && tab.binding?.workspaceId === binding?.workspaceId
+    const matches = (tab: TabDocument) => tab.editorId === editor.id && tab.editorScope === editor.scope
+      && tab.sessionId === (editor.scope === 'session' ? binding?.sessionId : undefined)
+      && tab.binding?.workspaceId === (editor.scope === 'session' ? binding?.workspaceId : undefined)
+      && matchesSidebarImplementation(editor, tab.state)
       && address !== undefined && (tab.state as { nativeContentId?: unknown } | null)?.nativeContentId === address
-    if (options?.revealIfOpened !== false && !automatic) {
+    if (projection === undefined && options?.revealIfOpened !== false && !automatic) {
       for (const group of groupsOf(props.layout.root)) {
+        if (sourceId !== undefined && !group.tabs.some(tab => tab.id === sourceId)) continue
         const existing = group.tabs.find(matches)
         if (existing) {
-          const updated = props.commit({ type: 'update-tab-state', tabId: existing.id, state: { ...(existing.state as object), ...state } as TabDocument['state'] })
+          const updated = props.commit({ type: 'update-tab-state', tabId: existing.id, state: { ...(existing.state as object), ...(state as object) } as TabDocument['state'] })
           const activated = props.commit({ type: 'activate', groupId: group.id, tabId: existing.id })
           return updated !== false || activated !== false
         }
       }
     }
-    const existing = options?.revealIfOpened === false ? undefined : [...runtime.instances.values()].find(row => row.workbenchId === workbenchId && row.location === 'floating' && matches(row.tab))
-    const id = existing?.tab.id ?? uid()
-    const tab: TabDocument = existing ? { ...existing.tab, state: { ...(existing.tab.state as object), ...state } as TabDocument['state'] }
+    const floatingTabs = [...runtime.instances.values()].filter(row => row.workbenchId === workbenchId && row.location === 'floating').map(row => row.tab)
+    const existing = projection !== undefined ? findWorkbenchSidebarRevealTab(editor, floatingTabs, binding, address, options?.revealIfOpened)
+      : options?.revealIfOpened === false ? undefined : floatingTabs.find(matches)
+    const id = existing?.id ?? uid()
+    const tab: TabDocument = existing ? { ...existing, state: projection === undefined
+      ? { ...(existing.state as object), ...(state as object) } as TabDocument['state']
+      : nativeSidebarRevealState(existing.state, state, address) }
       : createFloatingEditorTab(editor, id, binding, state as TabDocument['state'])
     const reveal = !automatic || (runtime.focusedWorkbenchId === workbenchId && runtime.focusedBinding?.sessionId === binding?.sessionId && runtime.visibleWorkbenchId === workbenchId)
     if (automatic) { runtime.seenAutomatic.add(eventKey); if (runtime.seenAutomatic.size > 2048) runtime.seenAutomatic.delete(runtime.seenAutomatic.values().next().value!) }
@@ -255,12 +266,18 @@ export function WorkbenchFloatingWorkspace(props: Props) {
     const source = input.options?.resourceSource as { parentSessionId?: string; sessionId?: string } | undefined
     if (typeof address === 'string' && input.binding && !workbenchResourceMatchesSession(address, input.binding.sessionId)
       && !(source?.parentSessionId === input.binding.sessionId && source.sessionId && workbenchResourceMatchesSession(address, source.sessionId))) { notice(t('floating.sourceMismatch')); return false }
-    const id = workbenchNativeSidebarForKind(input.kind)?.editorId ?? input.options?.editorId ?? input.kind
+    const projected = editors.find(row => getWorkbenchSidebarProjection(row)?.definition.kind === input.kind)
+    const id = projected?.id ?? workbenchNativeSidebarForKind(input.kind)?.editorId ?? input.options?.editorId ?? input.kind
     const editor = editors.find(row => row.id === id)
     if (!editor) { notice(t('floating.resourcePageMissing')); return false }
+    const projection = getWorkbenchSidebarProjection(editor)
+    if (typeof input.options?.sidebarEntryId === 'string' && input.options.sidebarEntryId !== projection?.definition.id) return false
+    if (projection !== undefined && (projection.resourceOnly && typeof address !== 'string'
+      || typeof address === 'string' && !projection.accepts(address, true)
+      || editor.scope === 'session' && input.binding === undefined)) return false
     if (input.options?.floating !== true && input.options?.trigger === 'automatic'
       && (runtime.visibleWorkbenchId !== workbenchId || runtime.focusedWorkbenchId !== workbenchId || runtime.focusedBinding?.sessionId !== input.binding?.sessionId)) {
-      const eventKey = JSON.stringify([workbenchId, input.binding?.sessionId, editor.id, address, input.options.eventId])
+      const eventKey = floatingRouteEventKey(workbenchId, input.sourceId, input.binding?.sessionId, editor.id, address, input.options)
       runtime.pendingAreaRoutes.set(eventKey, input)
       const sourceRow = input.sourceId ? runtime.find(input.sourceId, workbenchId) : undefined
       if (sourceRow) sourceRow.unread = true
@@ -271,16 +288,24 @@ export function WorkbenchFloatingWorkspace(props: Props) {
       const sourceGroup = groupsOf(props.layout.root).find(group => group.tabs.some(tab => tab.id === input.sourceId))
       if (sourceGroup) {
         const address = input.options?.resourceAddress ?? input.options?.nativeContentId
-        const eventKey = JSON.stringify([workbenchId, input.binding?.sessionId, editor.id, address, input.options?.eventId])
+        const eventKey = floatingRouteEventKey(workbenchId, input.sourceId, input.binding?.sessionId, editor.id, address, input.options)
         const automatic = input.options?.trigger === 'automatic'
         const previousFocus = automatic && document.activeElement instanceof HTMLElement ? document.activeElement : undefined
         if (automatic && runtime.seenAutomatic.has(eventKey)) return true
-        const state = { ...(typeof address === 'string' ? { nativeContentId: address, resourceAddress: address } : {}), ...(input.options?.params === undefined ? {} : { nativeParams: input.options.params }) } as TabDocument['state']
+        const state = sidebarImplementationState(editor, { ...(typeof address === 'string' ? { nativeContentId: address, resourceAddress: address } : {}),
+          ...(input.options?.params === undefined ? {} : { nativeParams: input.options.params }),
+          ...workbenchNativeNavigationState(input.kind, input.options?.params) } as TabDocument['state'])
         if (workbenchEditorStateFailureV1(state, editor.declaration)) return false
-        const existing = input.options?.revealIfOpened === false ? undefined : sourceGroup.tabs.find(tab => tab.editorId === editor.id && tab.sessionId === input.binding?.sessionId && (tab.state as { nativeContentId?: unknown })?.nativeContentId === address)
+        const existing = projection !== undefined
+          ? findWorkbenchSidebarRevealTab(editor, sourceGroup.tabs, input.binding, typeof address === 'string' ? address : undefined, input.options?.revealIfOpened)
+          : input.options?.revealIfOpened === false ? undefined : sourceGroup.tabs.find(tab => tab.editorId === editor.id
+          && tab.sessionId === (editor.scope === 'session' ? input.binding?.sessionId : undefined)
+          && matchesSidebarImplementation(editor, tab.state) && (tab.state as { nativeContentId?: unknown } | null)?.nativeContentId === address)
         let accepted: boolean
         if (existing) {
-          const updated = props.commit({ type: 'update-tab-state', tabId: existing.id, state: { ...(existing.state as object), ...(state as object) } as TabDocument['state'] })
+          const updated = props.commit({ type: 'update-tab-state', tabId: existing.id, state: projection === undefined
+            ? { ...(existing.state as object), ...(state as object) } as TabDocument['state']
+            : nativeSidebarRevealState(existing.state, state, typeof address === 'string' ? address : undefined) })
           const activated = props.commit({ type: 'activate', groupId: sourceGroup.id, tabId: existing.id })
           accepted = updated !== false || activated !== false
         } else {
@@ -293,7 +318,7 @@ export function WorkbenchFloatingWorkspace(props: Props) {
         return accepted
       }
     }
-    return open(editor, input.binding, input.options)
+    return open(editor, input.binding, input.options, input.sourceId)
   })
   useEffect(() => {
     const canvas = canvasRef.current; if (!canvas) return
@@ -425,7 +450,7 @@ export function WorkbenchFloatingWorkspace(props: Props) {
       },
       openSession: async id => { await bind(tab.id, id) },
       openNativeTab: (kind, options) => runtime.route?.({ workbenchId, kind, options: { floating: true, ...options }, ...(tab.binding ? { binding: tab.binding } : {}), sourceId: tab.id }) ?? false,
-      openConversationResource: (address, placement, source) => routeWorkbenchConversationResource((kind, options) => commands.openNativeTab(kind, options), address, props.policy, placement, tab.sessionId, source, editors.flatMap(item => item.declaration?.conversationResources ?? [])),
+      openConversationResource: (address, placement, source) => routeWorkbenchConversationResource((kind, options) => commands.openNativeTab(kind, options), address, props.policy, placement, tab.sessionId, source, editors.flatMap(item => item.declaration?.conversationResources ?? []), editors),
       reportStateFailure: message => { if (message) notice(message) },
     }
     const shown = visible && space.expanded && active?.tab.id === tab.id
@@ -450,7 +475,7 @@ export function WorkbenchFloatingWorkspace(props: Props) {
     <div ref={windowRef} className={css.window + ' ' + accentFrameCss.frame} data-session-frame={sourceMarker ? 'floating' : undefined} data-accent={sourceMarker?.accentToken} data-workbench-floating-window role="region" aria-label={t('workspace.floatingWorkspace')} style={{ display: space.expanded ? undefined : 'none', left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
       onKeyDown={event => { if (event.key === 'Escape' && menu) { event.stopPropagation(); setMenu(undefined) } if (event.altKey && event.key === 'm') { event.preventDefault(); runtime.patch(workbenchId, { expanded: false }) } }}>
       <header className={css.header} onPointerDown={e => pointerGesture(e, 'move')} onDoubleClick={e => { if (!(e.target as HTMLElement).closest('button,[role=tab]')) runtime.patch(workbenchId, { maximized: !space.maximized }) }}>
-        <div ref={strip} className={css.tabs} role="tablist" aria-label={t('workspace.temporaryPages')}>{rows.map((row, index) => { const { presentation, summary } = tabRows[index]!; const systemTab = row.tab.id === 'bay-agent-main'; return <WorkbenchTabTooltip key={row.tab.id} summary={summary} disabled={menu !== undefined}><div className={css.tab} role="tab" aria-selected={active?.tab.id === row.tab.id} tabIndex={active?.tab.id === row.tab.id ? 0 : -1} aria-description={[summary.information?.detail, summary.statusLabel].filter(Boolean).join(' · ')} onPointerDown={e => { if (!systemTab) dragTab(e, row) }} onClick={() => { if (suppressClick.current) { suppressClick.current = false; return }; activate(row.tab.id) }} onKeyDown={e => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : (index + (e.key === 'ArrowRight' ? 1 : -1) + rows.length) % rows.length; activate(rows[next]!.tab.id); strip.current?.querySelectorAll<HTMLElement>('[role=tab]')[next]?.focus() } if (e.key === 'Delete' && !systemTab) { e.preventDefault(); e.stopPropagation(); void closeTab(row.tab.id) } }}><WorkbenchEditorIcon name={presentation.icon} iconSvg={presentation.iconSvg} />{summary.conversation ? <WorkbenchTabStatus summary={summary} /> : null}<span style={{ fontSize: `${tabFontSize}px` }}>{summary.title}</span>{row.unread ? <i className={css.dot} aria-label={t('workspace.unreadContent')} title={t('workspace.unreadContent')} /> : null}{systemTab ? <i aria-label={t('workspace.bayAgentMainTab')} title={t('workspace.bayAgentMainTab')} style={{ fontStyle: 'normal', fontSize: 10, opacity: .7 }}>●</i> : interactionPolicy.showTabCloseButtons !== false ? <button type="button" disabled={row.busy} aria-label={t('floating.closePrefix') + summary.title} title={t('floating.closePrefix') + summary.title} onClick={e => { e.stopPropagation(); void closeTab(row.tab.id) }}><IconCloseOutlineMedium size={12} /></button> : null}</div></WorkbenchTabTooltip> })}</div>
+        <div ref={strip} className={css.tabs} role="tablist" aria-label={t('workspace.temporaryPages')}>{rows.map((row, index) => { const { presentation, summary } = tabRows[index]!; const systemTab = row.tab.id === 'bay-agent-main'; return <WorkbenchTabTooltip key={row.tab.id} summary={summary} disabled={menu !== undefined}><div className={css.tab} role="tab" aria-selected={active?.tab.id === row.tab.id} tabIndex={active?.tab.id === row.tab.id ? 0 : -1} aria-description={[summary.information?.detail, summary.statusLabel].filter(Boolean).join(' · ')} onPointerDown={e => { if (!systemTab) dragTab(e, row) }} onClick={() => { if (suppressClick.current) { suppressClick.current = false; return }; activate(row.tab.id) }} onKeyDown={e => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : (index + (e.key === 'ArrowRight' ? 1 : -1) + rows.length) % rows.length; activate(rows[next]!.tab.id); strip.current?.querySelectorAll<HTMLElement>('[role=tab]')[next]?.focus() } if (e.key === 'Delete' && !systemTab) { e.preventDefault(); e.stopPropagation(); void closeTab(row.tab.id) } }}><span className={css.tabGlyph}><WorkbenchEditorIcon name={presentation.icon} iconSvg={presentation.iconSvg} nativeIcon={presentation.nativeIcon} size={16} /></span>{summary.conversation ? <WorkbenchTabStatus summary={summary} /> : null}<WorkbenchNativeTabLabel instanceId={floatingInstanceKey(workbenchId, row.tab.id)} fallback={summary.title} className={css.tabLabel} fontSize={tabFontSize} />{row.unread ? <i className={css.dot} aria-label={t('workspace.unreadContent')} title={t('workspace.unreadContent')} /> : null}{systemTab ? <i aria-label={t('workspace.bayAgentMainTab')} title={t('workspace.bayAgentMainTab')} style={{ fontStyle: 'normal', fontSize: 10, opacity: .7 }}>●</i> : interactionPolicy.showTabCloseButtons !== false ? <button type="button" disabled={row.busy} aria-label={t('floating.closePrefix') + summary.title} title={t('floating.closePrefix') + summary.title} onClick={e => { e.stopPropagation(); void closeTab(row.tab.id) }}><IconCloseOutlineMedium size={12} /></button> : null}</div></WorkbenchTabTooltip> })}</div>
         <button type="button" className={css.add} aria-label={t('workspace.addTemporaryPage')} title={t('page.add')} onClick={() => setMenu(menu === 'add' ? undefined : 'add')}><IconPlusOutlineMedium size={16} /></button>
         <div className={css.headerActions} role="group" aria-label={t('workspace.floatingWindowActions')}>
           {bayAgent ? <button type="button" aria-label={bayAgentTabVisible ? t('floating.returnAgent') : t('floating.summonAgent')} title={bayAgentTabVisible ? t('floating.returnAgent') : t('floating.summonAgent')} aria-pressed={bayAgentTabVisible} onClick={toggleBayAgent}><IconAgentPresetOutlineMedium size={16} /></button> : null}
@@ -492,6 +517,7 @@ export function WorkbenchFloatingWorkspace(props: Props) {
           <input className={css.tabSearch} autoFocus aria-label={t('workspace.searchTemporaryPages')} placeholder={t('page.searchDetails')} value={tabQuery} onChange={event => setTabQuery(event.target.value)} />
           {tabRows.filter(({ summary }) => summary.information?.searchText.includes(tabQuery.trim().toLocaleLowerCase('zh-CN'))).map(({ tab, summary }) => <WorkbenchTabTooltip key={tab.id} summary={summary}><button className={css.tabListItem} onClick={() => { activate(tab.id); setMenu(undefined) }}>
             {summary.conversation ? <WorkbenchTabStatus summary={summary} /> : null}
+            {summary.nativeIcon === undefined ? null : <WorkbenchEditorIcon name={summary.icon} nativeIcon={summary.nativeIcon} size={16} />}
             <span className={css.tabListCopy}>{summary.title}{summary.information?.detail ? <small>{summary.information.detail}</small> : null}</span>
             <small>{summary.statusLabel}</small>
           </button></WorkbenchTabTooltip>)}

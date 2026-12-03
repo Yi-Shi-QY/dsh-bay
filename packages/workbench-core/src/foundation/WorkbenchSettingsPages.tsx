@@ -1,8 +1,8 @@
 import { defaultWorkbenchTranslate, useWorkbenchLocale, workbenchIntlLocale, workbenchPageTitle, type WorkbenchTranslate } from './workbench-locale.ts'
 import type { WorkbenchMessageKey } from './workbench-messages.ts'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { IconAgentPresetOutlineMedium, IconSearchOutlineRegular, IconShareOutlineMedium, IconSettingsOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconAgentPresetOutlineMedium, IconChevronLeftOutlineMedium, IconChevronRightOutlineMedium, IconSearchOutlineRegular, IconShareOutlineMedium, IconSettingsOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkbenchCoreSettingsSectionProps } from './WorkbenchCoreSettingsSection.tsx'
 import { WorkbenchEditorIcon as EditorIcon } from './WorkbenchEditorIcon.tsx'
 import { resolveWorkbenchEditorPresentation, type WorkbenchEditorCatalogRow } from './catalog.ts'
@@ -62,8 +62,8 @@ export function useSettingsAction(messages: { busy: WorkbenchMessageKey; success
 }
 
 export function PageIcon({ editor }: { editor: WorkbenchEditorCatalogRow }) {
-  const { icon, iconSvg } = resolveWorkbenchEditorPresentation(editor)
-  return <span className={css.pageIcon} data-editor-icon={icon}><EditorIcon name={icon} iconSvg={iconSvg} /></span>
+  const { icon, iconSvg, nativeIcon } = resolveWorkbenchEditorPresentation(editor)
+  return <span className={css.pageIcon} data-editor-icon={icon}><EditorIcon name={icon} iconSvg={iconSvg} nativeIcon={nativeIcon} /></span>
 }
 export function BindingRequirement({ editor }: { editor: WorkbenchEditorCatalogRow | undefined }) {
   const { t } = useWorkbenchLocale()
@@ -235,6 +235,8 @@ const EMPTY_EXTENSIONS: WorkbenchExtensionAccessSnapshotV1 = { status: 'unavaila
 type ExtensionRow = WorkbenchExtensionAccessSnapshotV1['extensions'][number]
 
 function extensionAvailabilityLabel(extension: ExtensionRow, t: WorkbenchTranslate = defaultWorkbenchTranslate) {
+  if (extension.followsDsh && extension.allowed) return t('settings.followsDshPlugin')
+  if (extension.followsDsh && extension.availability === 'not-allowed') return t('settings.dshSidebarOnly')
   if (extension.availability === 'ready') return extension.allowed ? t('settings.extensionStatus.enabled') : t('settings.extensionStatus.ready')
   if (extension.availability === 'not-allowed') return t('settings.extensionStatus.disabled')
   if (extension.availability === 'confirmation-required') return t('settings.extensionStatus.confirm')
@@ -278,39 +280,70 @@ function SettingsSwitch({ label, checked, disabled, onChange }: {
     aria-checked={checked} disabled={disabled} onClick={() => onChange(!checked)}><span aria-hidden="true" /></button>
 }
 
-function InnerPageSettingsCard({ editor, props }: { editor: WorkbenchEditorCatalogRow; props: SettingsPageProps }) {
+type CatalogNavigation = { id: string; open: () => void } | { back: () => void }
+
+function CatalogItemHeader({ editor, title, summary, status, controls, navigation }: {
+  editor: WorkbenchEditorCatalogRow
+  title: string
+  summary: ReactNode
+  status: ReactNode
+  controls: ReactNode
+  navigation: CatalogNavigation
+}) {
+  const { t } = useWorkbenchLocale()
+  if ('back' in navigation) return <header className={css.catalogDetailHeader}>
+    <button type="button" className={css.catalogBack} data-catalog-back onClick={navigation.back}>
+      <IconChevronLeftOutlineMedium aria-hidden="true" />{t('settings.backToInnerPages')}
+    </button>
+    <div className={css.catalogDetailTop}>
+      <PageIcon editor={editor} />
+      <div className={css.catalogEnd}>{status}{controls}</div>
+    </div>
+    <h3>{title}</h3>
+    <p className={css.catalogMeta}>{summary}</p>
+  </header>
+  return <header className={css.catalogItemHeader}>
+    <PageIcon editor={editor} />
+    <div className={css.catalogIdentity}>
+      <button type="button" className={css.catalogOpen} data-catalog-open={navigation.id} onClick={navigation.open}><strong>{title}</strong></button>
+      <div className={css.catalogMeta}>{summary}</div>
+    </div>
+    <div className={css.catalogEnd}>{status}{controls}<IconChevronRightOutlineMedium aria-hidden="true" /></div>
+  </header>
+}
+
+function InnerPageSettingsCard({ editor, props, navigation }: { editor: WorkbenchEditorCatalogRow; props: SettingsPageProps; navigation: CatalogNavigation }) {
   const { t } = useWorkbenchLocale()
   const browser = props.settingsContext?.mode === 'browser-workbench'
   const actions = useSettingsAction()
   const builtin = isBuiltinEditor(editor.id)
   const openingMethod = workbenchEditorOpeningMethod(editor)
   const label = workbenchPageTitle(t, editor.id, editor.label)
-  return <article className={css.catalogCard} data-page-kind={builtin ? 'builtin' : 'extension'}>
-    <div className={css.catalogCardHeader}><PageIcon editor={editor} /><div className={css.catalogIdentity}>
-      <strong>{label}</strong><p>{t('settings.context.label')}: <BindingRequirement editor={editor} /></p>
-    </div><span className={css.catalogStatus}>{t('settings.ready')}</span></div>
-    <p className={css.catalogMeta}>{builtin ? t('page.builtin') : t('settings.registeredPage')} · {t('settings.entry.label')}: {t(`settings.entry.${openingMethod}`)}</p>
-    {!browser && openingMethod === 'manual' ? <div className={css.cardSwitchRow}><span>{t('settings.showInAddPage')}</span>
-      <SettingsSwitch label={t('settings.show') + label + t('settings.inAddPage')} checked={!props.value?.globalHiddenEditorIds?.includes(editor.id)}
+  const detail = 'back' in navigation
+  const hidden = props.value?.globalHiddenEditorIds?.includes(editor.id) === true
+  return <article className={detail ? css.catalogDetail : css.catalogCard} data-page-kind={builtin ? 'builtin' : 'extension'}>
+    <CatalogItemHeader editor={editor} title={label} navigation={navigation}
+      summary={<>{builtin ? t('page.builtin') : t('settings.registeredPage')} · <BindingRequirement editor={editor} /> · {t(`settings.entry.${openingMethod}`)}</>}
+      status={hidden && openingMethod === 'manual' ? <span className={css.catalogStatus}>{t('settings.addEntryHidden')}</span> : null}
+      controls={!browser && openingMethod === 'manual' ? <SettingsSwitch label={t('settings.show') + label + t('settings.inAddPage')} checked={!hidden}
         disabled={actions.states.entry?.busy || !props.workbenchDirectory?.setGlobalEditorVisible}
-        onChange={visible => void actions.run('entry', () => props.workbenchDirectory!.setGlobalEditorVisible!(editor.id, visible))} />
-    </div> : null}
+        onChange={visible => void actions.run('entry', () => props.workbenchDirectory!.setGlobalEditorVisible!(editor.id, visible))} /> : null} />
     {actions.feedback('entry')}
-    {!browser && !builtin && openingMethod === 'manual' ? <WorkbenchEditorFolderSelect editorId={editor.id} label={editor.label} preferences={props.value?.editorMenu} directory={props.workbenchDirectory} writable={props.settingsWritable === true} /> : null}
-    <details className={css.cardDetails}><summary>{t('settings.purposeAndDeclarationDetails')}</summary><p>{workbenchPageTitle(t, editor.id, editor.declaration?.label ?? editor.label)}</p>
+    {detail ? <section className={css.catalogDetailSection}><h4>{t('settings.purposeAndDeclarationDetails')}</h4>
+      {!browser && !builtin && openingMethod === 'manual' ? <WorkbenchEditorFolderSelect editorId={editor.id} label={editor.label} preferences={props.value?.editorMenu} directory={props.workbenchDirectory} writable={props.settingsWritable === true} /> : null}
       <p>{t('settings.pageId')}{editor.id}</p><p>{t('settings.stateSharing')}{editor.portability?.exportState ? t('settings.portableThroughTheDeclaredHandler') : t('settings.sharePageReferenceOnly')}</p>
-    </details>
+    </section> : null}
   </article>
 }
 
-function ExtensionSettingsCard({ extension, props, inventoryReady }: { extension: ExtensionRow; props: SettingsPageProps; inventoryReady: boolean }) {
+function ExtensionSettingsCard({ extension, props, inventoryReady, navigation }: { extension: ExtensionRow; props: SettingsPageProps; inventoryReady: boolean; navigation: CatalogNavigation }) {
   const { t } = useWorkbenchLocale()
   const browser = props.settingsContext?.mode === 'browser-workbench'
   const actions = useSettingsAction()
   const [confirmRevoke, setConfirmRevoke] = useState(false)
   const repairActions = useSettingsAction({ busy: 'settings.preparingTheRepairFolderAndCreatorConversation', success: 'settings.repairConversationOpened' })
   const editors = props.editors.filter(editor => extension.editorIds.includes(editor.id))
-  const leadEditor = editors[0] ?? { id: extension.editorIds[0] ?? extension.moduleId, scope: 'session' as const, label: extension.moduleId }
+  const leadEditor = editors[0] ?? { id: extension.editorIds[0] ?? extension.moduleId, scope: 'session' as const, label: extension.label ?? extension.moduleId }
   const consent = props.value?.extensionConsents?.[extension.key]
   // A persisted permission can still be revoked while the plugin is offline.
   const enabled = extension.availability !== 'confirmation-required' && (consent?.allowed ?? extension.allowed)
@@ -327,19 +360,22 @@ function ExtensionSettingsCard({ extension, props, inventoryReady }: { extension
     }, allowed))
     if (saved) setConfirmRevoke(false)
   }
-  return <article className={css.catalogCard} data-page-kind="extension" data-extension-key={extension.key}>
-    <div className={css.catalogCardHeader}><PageIcon editor={leadEditor} /><div className={css.catalogIdentity}>
-      <strong>{editors.length === 1 ? leadEditor.label : extension.moduleId}</strong>
-      <p>{t('settings.extensionPageCount', { count: extension.editorIds.length })}</p>
-    </div><span className={css.catalogStatus} data-status={extensionStatusTone(extension)}>{extensionAvailabilityLabel(extension, t)}</span></div>
-    <p className={css.catalogMeta}>{extension.packageName ?? t('settings.packageIdentityUnverified')}{extension.packageVersion ? ' · ' + extension.packageVersion : ''}</p>
-    {!browser ? <div className={css.cardSwitchRow}><span>{extension.availability === 'confirmation-required' ? t('settings.reviewAndEnableAgain') : t('settings.enableInWorkbench')}</span>
-      <SettingsSwitch label={t('settings.enableInWorkbench2') + (extension.packageName ?? extension.moduleId)} checked={enabled}
+  const detail = 'back' in navigation
+  return <article className={detail ? css.catalogDetail : css.catalogCard} data-page-kind="extension" data-extension-key={extension.key}>
+    <CatalogItemHeader editor={leadEditor} title={extension.editorIds.length === 1 ? leadEditor.label : extension.moduleId}
+      navigation={navigation}
+      summary={<>{extension.packageName ?? t('settings.packageIdentityUnverified')}{extension.packageVersion ? ' · ' + extension.packageVersion : ''} · {t('settings.extensionPageCount', { count: extension.editorIds.length })}</>}
+      status={<span className={css.catalogStatus} data-status={extensionStatusTone(extension)}>{extension.availability === 'confirmation-required'
+        ? t('settings.reviewAndEnableAgain') : extensionAvailabilityLabel(extension, t)}</span>}
+      controls={!browser && !extension.followsDsh ? <SettingsSwitch label={t('settings.enableInWorkbench2') + (extension.packageName ?? extension.moduleId)} checked={enabled}
         disabled={actions.states.permission?.busy || !props.workbenchDirectory?.setExtensionAllowed || !extension.packageName || (!enabled && !canAllow)}
-        onChange={allowed => { if (!allowed && count > 0) setConfirmRevoke(true); else void commit(allowed) }} />
+        onChange={allowed => { if (!allowed && count > 0) setConfirmRevoke(true); else void commit(allowed) }} /> : null} />
+    {detail && !browser && extension.followsDsh && extension.availability === 'not-allowed' ? <div className={css.noticeActions}>
+      <button type="button" className={css.secondaryButton} disabled={!canAllow || !props.workbenchDirectory?.setExtensionAllowed || actions.states.permission?.busy}
+        onClick={() => void commit(true)}>{t('settings.restoreDshPluginFollow')}</button>
     </div> : null}
-    {extension.availability !== 'ready' ? <p className={css.cardHint}>{extension.detail}</p> : null}
-    {!browser && extension.availability === 'incompatible' && props.openCreator ? <>
+    {detail && extension.availability !== 'ready' ? <p className={css.cardHint}>{extension.detail}</p> : null}
+    {detail && !browser && extension.availability === 'incompatible' && props.openCreator ? <>
       <div className={css.noticeActions}>
         <button type="button" className={css.secondaryButton} disabled={repairActions.states.creator?.busy}
           onClick={() => void repairActions.run('creator', async () => {
@@ -358,30 +394,33 @@ function ExtensionSettingsCard({ extension, props, inventoryReady }: { extension
       <p className={css.cardHint}>{t('settings.prepareASeparateRepairFolderAndOpen')}</p>
       {repairActions.feedback('creator')}
     </> : null}
-    {confirmRevoke ? <div className={css.notice} role="group" aria-label={t('settings.confirmDisablingExtension')}>
+    {confirmRevoke ? <div className={css.notice} role="group" aria-label={t(extension.followsDsh ? 'settings.dshSidebarOnly' : 'settings.confirmDisablingExtension')}>
       <p>{t('settings.disableExtensionImpact', { workbenches: affected.length, pages: count })}</p>
-      <div className={css.noticeActions}><button className={css.dangerButton} disabled={actions.states.permission?.busy} onClick={() => void commit(false)}>{t('settings.disableExtension')}</button>
+      <div className={css.noticeActions}><button className={css.dangerButton} disabled={actions.states.permission?.busy} onClick={() => void commit(false)}>{t(extension.followsDsh ? 'settings.dshSidebarOnly' : 'settings.disableExtension')}</button>
         <button className={css.secondaryButton} disabled={actions.states.permission?.busy} onClick={() => setConfirmRevoke(false)}>{t('action.cancel')}</button></div>
     </div> : null}
     {actions.feedback('permission')}
-    {!browser ? extension.editorIds.filter(id => !editors.find(editor => editor.id === id)?.resourceOnly).map(id => <div key={id} className={css.extensionFolderRow}>
-      {extension.editorIds.length > 1 ? <span>{editors.find(editor => editor.id === id)?.label ?? id}</span> : null}
-      <WorkbenchEditorFolderSelect editorId={id} label={editors.find(editor => editor.id === id)?.label ?? id} preferences={props.value?.editorMenu} directory={props.workbenchDirectory} writable={props.settingsWritable === true} />
-    </div>) : null}
-    <details className={css.cardDetails}><summary>{t('settings.pagesAndPermissions')}</summary>
-      <p>{t('settings.allowTheExtensionToProvideWorkbenchPages')}</p>
+    {detail ? <section className={css.catalogDetailSection}><h4>{t('settings.pagesAndPermissions')}</h4>
+      <p>{t(extension.followsDsh ? 'settings.manageSidebarPluginInDsh' : 'settings.allowTheExtensionToProvideWorkbenchPages')}</p>
       <p>{t('settings.extensionUsage', { workbenches: affected.length, count })}</p>
       {extension.editorIds.map(id => {
         const editor = editors.find(row => row.id === id)
-        return <div className={css.extensionPageRow} key={id}><span>{editor?.label ?? id}</span>
-          {!browser && extension.allowed && editor && !editor.resourceOnly ? <SettingsSwitch label={t('settings.show') + editor.label + t('settings.inAddPage')}
+        const showFolder = !browser && !editor?.resourceOnly
+        const editableEntry = !browser && extension.allowed && editor && !editor.resourceOnly
+        return <div className={css.extensionPageRow} key={id}><span>{editor?.label ?? (extension.editorIds.length === 1 ? extension.label : undefined) ?? id}</span>
+          {showFolder ? <WorkbenchEditorFolderSelect editorId={id} label={editor?.label ?? extension.label ?? id} preferences={props.value?.editorMenu} directory={props.workbenchDirectory} writable={props.settingsWritable === true} /> : null}
+          {editableEntry ? <SettingsSwitch label={t('settings.show') + editor.label + t('settings.inAddPage')}
             checked={!props.value?.globalHiddenEditorIds?.includes(id)} disabled={actions.states[id]?.busy || !props.workbenchDirectory?.setGlobalEditorVisible}
             onChange={visible => void actions.run(id, () => props.workbenchDirectory!.setGlobalEditorVisible!(id, visible))} /> : null}
           {actions.feedback(id)}
         </div>
       })}
+      {!browser && extension.followsDsh && extension.allowed && !confirmRevoke && props.workbenchDirectory?.setExtensionAllowed ? <div className={css.noticeActions}>
+        <button type="button" className={css.secondaryButton} disabled={actions.states.permission?.busy}
+          onClick={() => { if (count > 0) setConfirmRevoke(true); else void commit(false) }}>{t('settings.dshSidebarOnly')}</button>
+      </div> : null}
       <details><summary>{t('settings.compatibilityAndDiagnostics')}</summary><pre>{JSON.stringify(extension.providerDiagnostic ?? { availability: extension.availability, moduleId: extension.moduleId, editorIds: extension.editorIds }, null, 2)}</pre></details>
-    </details>
+    </section> : null}
   </article>
 }
 
@@ -394,6 +433,9 @@ export function InnerPagesSettingsPage(props: SettingsPageProps) {
   const access = useSyncExternalStore(subscribe, get, get)
   const [query, setQuery] = useState(props.memory.searches.pages ?? '')
   const [filter, setFilter] = useState(props.memory.filters.pages ?? 'all')
+  const [selected, setSelected] = useState<{ kind: 'page' | 'extension'; id: string }>()
+  const catalogRef = useRef<HTMLElement>(null)
+  const returnPosition = useRef<{ id: string; scrollTop: number }>(null)
   const actions = useSettingsAction()
   const used = useMemo(() => new Set(Object.values(props.value?.workbenches ?? {}).flatMap(row => areasOf(row.document.root)
     .flatMap(area => area.moduleHistory.map(page => page.editorScope + ':' + page.editorId)))), [props.value?.workbenches])
@@ -401,34 +443,73 @@ export function InnerPagesSettingsPage(props: SettingsPageProps) {
   const extensionIds = new Set(access.extensions.flatMap(extension => extension.editorIds))
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const matches = (values: (string | undefined)[]) => values.filter(Boolean).join(' ').toLocaleLowerCase().includes(normalizedQuery)
-  const pages = props.editors.filter(editor => !extensionIds.has(editor.id) && (!browser || used.has(editor.scope + ':' + editor.id)))
+  const pageRows = props.editors.filter(editor => !extensionIds.has(editor.id) && (!browser || used.has(editor.scope + ':' + editor.id)))
+  const extensionRows = access.extensions.filter(extension => !browser || extension.editorIds.some(id => usedIds.has(id)))
+  const pageKey = (editor: WorkbenchEditorCatalogRow) => editor.scope + ':' + editor.id
+  const activePage = selected?.kind === 'page' ? pageRows.find(editor => pageKey(editor) === selected.id) : undefined
+  const activeExtension = selected?.kind === 'extension' ? extensionRows.find(extension => extension.key === selected.id) : undefined
+  const detailOpen = activePage !== undefined || activeExtension !== undefined
+  useLayoutEffect(() => {
+    const catalog = catalogRef.current
+    if (detailOpen) {
+      catalog?.querySelector<HTMLButtonElement>('[data-catalog-back]')?.focus()
+    } else {
+      const position = returnPosition.current
+      if (catalog && position) {
+        const panel = catalog.closest<HTMLElement>(`.${css.content}`)
+        if (panel) panel.scrollTop = position.scrollTop
+        const opener = Array.from(catalog.querySelectorAll<HTMLButtonElement>('[data-catalog-open]'))
+          .find(button => button.dataset.catalogOpen === position.id)
+        const target = opener ?? catalog.querySelector<HTMLInputElement>('input[type="search"]')
+        target?.focus({ preventScroll: true })
+      }
+      returnPosition.current = null
+    }
+  }, [detailOpen])
+  const pages = pageRows
     .filter(editor => matches([workbenchPageTitle(t, editor.id, editor.label), editor.label, editor.declaration?.label, editor.id, editorMenuFolder(editor, props.value?.editorMenu).name])
       && (browser || filter === 'all' || (filter === 'builtin' && isBuiltinEditor(editor.id)) || (filter === 'extension' && !isBuiltinEditor(editor.id))))
-  const extensions = access.extensions.filter(extension => !browser || extension.editorIds.some(id => usedIds.has(id)))
-    .filter(extension => matches([extension.packageName, extension.packageVersion, extension.moduleId, extension.detail, extensionAvailabilityLabel(extension, t),
+  const extensions = extensionRows
+    .filter(extension => matches([extension.packageName, extension.packageVersion, extension.moduleId, extension.label, extension.detail, extensionAvailabilityLabel(extension, t),
       ...extension.editorIds, ...extension.editorIds.map(id => props.value?.editorMenu?.folders.find(folder => folder.id === props.value?.editorMenu?.assignments[id])?.name), ...props.editors.filter(editor => extension.editorIds.includes(editor.id)).map(editor => editor.label)])
       && (browser || filter === 'all' || filter === 'extension' || (filter === 'attention' && (extension.availability !== 'ready' || !extension.allowed))))
-  return <section className={css.page + ' ' + css.innerPagesPage} data-workbench-settings-page="inner-pages">
-    <header className={css.pageHeader}><div><h3>{browser ? t('home.pagesInUse') : t('empty.manage')}</h3><p>{browser ? t('settings.pagesUsedByTheCurrentWorkbench') : t('settings.manageWhichPagesCanBeAddedAnd')}</p></div>
-      {!browser ? <button className={css.secondaryButton} onClick={() => void actions.run('plugins', async () => {
-        if (!props.nativePluginNavigation) throw new Error(t('settings.openPluginManagerFromDshSettingsOn'))
-        await props.nativePluginNavigation.open()
-      })}><IconSettingsOutlineMedium size={16} /> {t('settings.dshPluginManager')}</button> : null}</header>
-    {actions.feedback('plugins')}
-    {!browser ? <WorkbenchEditorFolders preferences={props.value?.editorMenu} directory={props.workbenchDirectory} writable={props.settingsWritable === true} /> : null}
-    <div className={css.settingsToolbar}>
-      <label className={css.search}><IconSearchOutlineRegular aria-hidden="true" /><input type="search" aria-label={t('settings.searchPagesAndExtensions')} placeholder={t('settings.searchNamesExtensionsOrStatus')}
-        value={query} onChange={event => { setQuery(event.target.value); props.memory.searches.pages = event.target.value }} /></label>
-      {!browser ? <div className={css.filters} aria-label={t('settings.filterPages')}>{[['all', t('home.all')], ['builtin', t('settings.builtIn')], ['extension', t('page.extensions')], ['attention', t('settings.needsAttention')]].map(([id, label]) =>
-        <button key={id} aria-pressed={filter === id} onClick={() => { setFilter(id!); props.memory.filters.pages = id! }}>{label}</button>)}</div> : null}
-    </div>
-    {access.status === 'unavailable' ? <p className={css.cardHint}>{t('settings.extensionStatusIsUnavailableCheckTheDsh')}</p> : null}
-    <div className={css.catalogGrid}>
-      {pages.map(editor => <InnerPageSettingsCard key={editor.scope + ':' + editor.id} editor={editor} props={props} />)}
-      {extensions.map(extension => <ExtensionSettingsCard key={extension.key} extension={extension} props={props} inventoryReady={access.status === 'ready'} />)}
-    </div>
-    {!pages.length && !extensions.length ? <div className={css.empty}>{t('settings.noMatchingPagesOrExtensions')}</div> : null}
-    {!browser ? <p className={css.settingsFootnote}>{t('settings.hidingAPageFromThePickerDoes')}</p> : null}
+  const listNavigation = (kind: 'page' | 'extension', id: string): CatalogNavigation => {
+    const key = kind + ':' + id
+    return { id: key, open: () => {
+      returnPosition.current = { id: key, scrollTop: catalogRef.current?.closest<HTMLElement>(`.${css.content}`)?.scrollTop ?? 0 }
+      setSelected({ kind, id })
+    } }
+  }
+  const closeDetail = () => setSelected(undefined)
+  return <section ref={catalogRef} className={css.page + ' ' + css.innerPagesPage} data-workbench-settings-page="inner-pages">
+    {!detailOpen ? <div className={css.catalogListView}>
+      <header className={css.pageHeader}>
+        <div><h3>{browser ? t('home.pagesInUse') : t('empty.manage')}</h3></div>
+        {!browser ? <button type="button" className={css.secondaryButton} onClick={() => void actions.run('plugins', async () => {
+          if (!props.nativePluginNavigation) throw new Error(t('settings.openPluginManagerFromDshSettingsOn'))
+          await props.nativePluginNavigation.open()
+        })}><IconSettingsOutlineMedium size={16} /> {t('settings.dshPluginManager')}</button> : null}
+      </header>
+      {actions.feedback('plugins')}
+      <div className={css.settingsToolbar}>
+        {!browser ? <div className={css.filters} role="group" aria-label={t('settings.filterPages')}>{[['all', t('home.all')], ['builtin', t('settings.builtIn')], ['extension', t('page.extensions')], ['attention', t('settings.needsAttention')]].map(([id, label]) =>
+          <button type="button" key={id} aria-pressed={filter === id} onClick={() => { setFilter(id!); props.memory.filters.pages = id! }}>{label}</button>)}</div> : null}
+        <label className={css.search}><IconSearchOutlineRegular aria-hidden="true" /><input type="search" aria-label={t('settings.searchPagesAndExtensions')} placeholder={t('settings.searchNamesExtensionsOrStatus')}
+          value={query} onChange={event => { setQuery(event.target.value); props.memory.searches.pages = event.target.value }} /></label>
+      </div>
+      {access.status === 'unavailable' ? <p className={css.cardHint}>{t('settings.extensionStatusIsUnavailableCheckTheDsh')}</p> : null}
+      <div className={css.catalogList}>
+        {pages.map(editor => <InnerPageSettingsCard key={pageKey(editor)} editor={editor} props={props} navigation={listNavigation('page', pageKey(editor))} />)}
+        {extensions.map(extension => <ExtensionSettingsCard key={extension.key} extension={extension} props={props} inventoryReady={access.status === 'ready'} navigation={listNavigation('extension', extension.key)} />)}
+      </div>
+      {!pages.length && !extensions.length ? <div className={css.empty}>{t('settings.noMatchingPagesOrExtensions')}</div> : null}
+      {!browser ? <footer className={css.catalogListFooter}>
+        <WorkbenchEditorFolders preferences={props.value?.editorMenu} directory={props.workbenchDirectory} writable={props.settingsWritable === true} />
+        <p className={css.settingsFootnote}>{t('settings.hidingAPageFromThePickerDoes')}</p>
+      </footer> : null}
+    </div> : null}
+    {activePage ? <InnerPageSettingsCard key={pageKey(activePage)} editor={activePage} props={props} navigation={{ back: closeDetail }} /> : null}
+    {activeExtension ? <ExtensionSettingsCard key={activeExtension.key} extension={activeExtension} props={props} inventoryReady={access.status === 'ready'} navigation={{ back: closeDetail }} /> : null}
   </section>
 }
 

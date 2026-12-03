@@ -595,20 +595,27 @@ export function createProjectNeutralFrameSettings(
     setExtensionAllowed: (input, allowed) => {
       if (options.workbenchId !== undefined) return Promise.resolve({ status: 'unavailable' })
       const editorIds = input.editorIds ?? []
+      const hasContract = input.apiVersion === 1 && editorIds.length > 0 && editorIds.length <= 32
+        && editorIds.every(id => /^[a-zA-Z0-9._:-]{1,128}$/u.test(id))
+        && new Set(editorIds).size === editorIds.length
+        && input.contractFingerprint !== undefined && /^[a-f0-9]{32}$/u.test(input.contractFingerprint)
       if (typeof input.packageName !== 'string' || input.packageName.trim() === '' || input.packageName.length > 214
         || typeof input.moduleId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/u.test(input.moduleId)
         || !Number.isInteger(input.apiVersion) || input.apiVersion < 1
-        || (allowed && (input.apiVersion !== 1 || editorIds.length === 0 || editorIds.length > 32
-          || !editorIds.every(id => /^[a-zA-Z0-9._:-]{1,128}$/u.test(id))
-          || new Set(editorIds).size !== editorIds.length
-          || input.contractFingerprint === undefined || !/^[a-f0-9]{32}$/u.test(input.contractFingerprint)))) {
+        || (allowed && !hasContract)) {
         return Promise.resolve({ status: 'unavailable' })
       }
       const key = workbenchExtensionConsentKey(input.packageName, input.moduleId)
       return rootUpdate(current => {
         const extensionConsents = { ...(current.extensionConsents ?? {}) }
-        if (allowed) {
-          const previous = extensionConsents[key]
+        const previous = extensionConsents[key]
+        if (!allowed && previous !== undefined) {
+          extensionConsents[key] = {
+            ...previous,
+            editorIds: [...new Set([...previous.editorIds, ...editorIds])].sort(),
+            allowed: false,
+          }
+        } else if (hasContract) {
           extensionConsents[key] = {
             packageName: input.packageName,
             moduleId: input.moduleId,
@@ -616,17 +623,7 @@ export function createProjectNeutralFrameSettings(
             editorIds: [...new Set([...(previous?.editorIds ?? []), ...editorIds])].sort(),
             contractFingerprint: input.contractFingerprint!,
             allowedAt: Date.now(),
-            allowed: true,
-          }
-        } else {
-          // Keep the confirmed editor identity so existing layouts can explain
-          // stale references after the user revokes Workbench access.
-          const previous = extensionConsents[key]
-          if (previous === undefined) delete extensionConsents[key]
-          else extensionConsents[key] = {
-            ...previous,
-            editorIds: [...new Set([...previous.editorIds, ...editorIds])].sort(),
-            allowed: false,
+            allowed,
           }
         }
         return { ...current, extensionConsents }

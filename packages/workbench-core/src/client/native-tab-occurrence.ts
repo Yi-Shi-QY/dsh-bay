@@ -4,7 +4,45 @@ import type {
   SidebarRightTabNavigation,
 } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
+import type { Context } from '@deepseek-ai/cordis'
 import { workbenchTerminalControllerTabId } from './native-terminal-retention.ts'
+
+export function withWorkbenchFilesNavigation<Result>(
+  domain: Context['sidebarRight']['tabDomain'],
+  sessionId: string,
+  occurrence: Pick<WorkbenchNativeTabOccurrence, 'read' | 'subscribe'>,
+  attach: () => Result,
+): Result {
+  type FilesNavigationDomain = {
+    occurrence(sessionId: string, tab: { id: string }): {
+      navigation: { getSnapshot(): SidebarRightTabNavigation; subscribe(listener: () => void): () => void }
+    }
+  }
+  const native = domain as unknown as FilesNavigationDomain
+  const original = native.occurrence
+  const tabId = occurrence.read().tab.id
+  const lookup: FilesNavigationDomain['occurrence'] = function (session, tab) {
+    if (session !== sessionId || tab.id !== tabId) return original.call(native, session, tab)
+    return {
+      navigation: {
+        getSnapshot: () => occurrence.read().tab.navigation,
+        subscribe: listener => {
+          let active = true
+          const unsubscribe = occurrence.subscribe(() => queueMicrotask(() => {
+            if (active && !occurrence.read().tab.signal.aborted) listener()
+          }))
+          return () => {
+            active = false
+            unsubscribe()
+          }
+        },
+      },
+    }
+  }
+  native.occurrence = lookup
+  try { return attach() }
+  finally { if (native.occurrence === lookup) native.occurrence = original }
+}
 
 // BrowserController receives DSH's official `isTabOpen` callback. A
 // Workbench occurrence is intentionally outside the official Sidebar list, so
@@ -38,7 +76,7 @@ export function isWorkbenchNativeTab(instanceId: string): boolean {
  * operate on the official Sidebar layout.
  */
 export interface WorkbenchNativeTabOccurrenceOptions {
-  readonly sessionId: string
+  readonly sessionId?: string | undefined
   readonly areaId: string
   readonly instanceId: string
   readonly kind: string
@@ -47,6 +85,7 @@ export interface WorkbenchNativeTabOccurrenceOptions {
   readonly params?: unknown
   readonly visible?: boolean
   readonly focused?: boolean
+  readonly floating?: boolean
   /** Effective DSH shortcut shown by the native page controls. */
   readonly refreshShortcut?: ShortcutCatalogEntry | undefined
   readonly onOpenResource?: ((address: string, options?: Record<string, unknown>) => void) | undefined
@@ -62,6 +101,7 @@ export interface WorkbenchNativeTabOccurrence {
   readonly signal: AbortSignal
   readonly setVisible: (visible: boolean) => void
   readonly setFocused: (focused: boolean) => void
+  readonly setFloating: (floating: boolean) => void
   /** Update the effective shortcut without replacing the occurrence. */
   readonly setRefreshShortcut: (shortcut: ShortcutCatalogEntry | undefined) => void
   /** Update Area actions after the React view is remounted without replacing the tab occurrence. */
@@ -71,7 +111,7 @@ export interface WorkbenchNativeTabOccurrence {
     readonly onClose?: (() => void) | undefined
   }) => void
   /** Update navigation/title without replacing the Area-local occurrence. */
-  readonly update: (input: { readonly contentId?: string; readonly title?: string; readonly params?: unknown }) => void
+  readonly update: (input: { readonly contentId?: string; readonly title?: string; readonly params?: unknown; readonly navigationId?: string | undefined }) => void
   readonly navigate: (address: string, params?: unknown) => void
   /** Invoke the latest refresh command registered by the native body. */
   readonly refresh: () => void
@@ -91,8 +131,10 @@ export function createWorkbenchNativeTabOccurrence(
   let disposed = false
   let visible = options.visible ?? true
   let focused = options.focused ?? true
+  let floating = options.floating ?? false
   let title = options.title
   let contentId = options.contentId
+  let navigationId: string | undefined
   let refreshShortcut = options.refreshShortcut
   let handlers = {
     onOpenResource: options.onOpenResource,
@@ -100,7 +142,7 @@ export function createWorkbenchNativeTabOccurrence(
     onClose: options.onClose,
   }
   const listeners = new Set<() => void>()
-  let commands: { readonly refresh?: () => void } | undefined
+  const commandBindings = new Map<() => void, Parameters<SidebarRightTabActions['bindCommands']>[0]>()
   let navigation: SidebarRightTabNavigation = {
     address: contentId,
     params: options.params as SidebarRightTabNavigation['params'],
@@ -112,14 +154,15 @@ export function createWorkbenchNativeTabOccurrence(
   const actions: SidebarRightTabActions = {
     bindCommands(next) {
       if (!ensureLive()) return () => {}
-      commands = next
-      return () => {
-        if (commands === next) commands = undefined
-      }
+      const release = () => { commandBindings.delete(release) }
+      commandBindings.set(release, next)
+      return release
     },
     openResource(address, placement) {
       if (!ensureLive()) return
-      handlers.onOpenResource?.(address, placement as Record<string, unknown> | undefined)
+      handlers.onOpenResource?.(address, placement?.destination === undefined
+        ? placement as Record<string, unknown> | undefined
+        : { floating: placement.destination === 'float', ...(placement.params === undefined ? {} : { params: placement.params }) })
     },
     openTab(kind, placement) {
       if (!ensureLive()) return
@@ -138,7 +181,7 @@ export function createWorkbenchNativeTabOccurrence(
       : options.instanceId
     snapshot = {
       sidebar: { expanded: true, fullscreen: false },
-      panel: { id: options.areaId as never, isFloating: false },
+      panel: { id: options.areaId as never, isFloating: floating },
       tab: {
         id: nativeTabId as never,
         kind: options.kind,
@@ -177,6 +220,11 @@ export function createWorkbenchNativeTabOccurrence(
       focused = value
       publish()
     },
+    setFloating: value => {
+      if (!ensureLive() || floating === value) return
+      floating = value
+      publish()
+    },
     setRefreshShortcut: value => {
       if (!ensureLive() || refreshShortcut === value) return
       refreshShortcut = value
@@ -203,7 +251,8 @@ export function createWorkbenchNativeTabOccurrence(
       }
       const nextAddress = contentId
       const nextParams = input.params as SidebarRightTabNavigation['params']
-      if (navigation.address !== nextAddress || JSON.stringify(navigation.params) !== JSON.stringify(nextParams)) {
+      if (navigationId !== input.navigationId || navigation.address !== nextAddress || JSON.stringify(navigation.params) !== JSON.stringify(nextParams)) {
+        navigationId = input.navigationId
         navigation = { address: nextAddress, params: nextParams, revision: navigation.revision + 1 }
         changed = true
       }
@@ -217,12 +266,12 @@ export function createWorkbenchNativeTabOccurrence(
     },
     refresh: () => {
       if (!ensureLive()) return
-      commands?.refresh?.()
+      Array.from(commandBindings.values()).at(-1)?.refresh?.()
     },
     dispose: () => {
       if (disposed) return
       disposed = true
-      commands = undefined
+      commandBindings.clear()
       listeners.clear()
       controller.abort()
       liveWorkbenchTabs.delete(options.instanceId)

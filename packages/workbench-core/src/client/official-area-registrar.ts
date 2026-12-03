@@ -33,10 +33,10 @@ export function registerWorkbenchOfficialAreaEditors(
   })
   const declarations = {
     standaloneBrowser: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.standaloneBrowser, 'root', '网页浏览器', 'none', 'pause', 'pause'),
-    help: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.help, 'root', '功能指南', 'none', 'keep', 'keep'),
+    help: { ...declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.help, 'root', '功能指南', 'none', 'keep', 'keep'), presentation: { sidebar: true } },
     start: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.start, 'root', '新建对话', 'workspace', 'dispose', 'keep'),
     conversation: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.conversation, 'session', '对话', 'session', 'keep', 'keep'),
-    trajectory: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.trajectory, 'session', 'Agent 轨迹', 'session', 'pause', 'pause'),
+    trajectory: { ...declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.trajectory, 'session', 'Agent 轨迹', 'session', 'pause', 'pause'), presentation: { sidebar: true } },
     files: { ...declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.files, 'root', '项目文件', 'none', 'pause', 'pause'), presentation: { floating: false } },
     terminal: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.terminal, 'session', '终端', 'session', 'pause', 'keep'),
     browser: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.browser, 'session', '浏览器', 'session', 'pause', 'keep'),

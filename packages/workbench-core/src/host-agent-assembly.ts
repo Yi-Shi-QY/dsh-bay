@@ -15,7 +15,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { AgentPresetRegistry } from '@deepseek-ai/dsh-agent-preset-registry'
 import type { HostWorkbenchDirectory } from './host-workbench-directory.ts'
-import { AgentAssemblyError, agentDefinitionProblems, parseAgentDefinition, parseRevisionFileName, presetIdFor, validatePortableAgents, type AgentAssemblyRegistrationV1, type AgentImportSourceV1, type PortableAgentAssemblyV1, type WorkbenchAgentDefinitionV1 } from './agent-assembly-model.ts'
+import { AgentAssemblyError, agentDefinitionProblems, parseAgentDefinition, parseRevisionFileName, presetIdFor, validatePortableAgents, type AgentAssemblyRegistrationV1, type AgentCapabilityApprovalV2, type AgentImportSourceV1, type PortableAgentAssemblyV1, type WorkbenchAgentDefinitionV1 } from './agent-assembly-model.ts'
 import { composeAgentPreset } from './host-agent-preset.ts'
 import type { HostAgentKit } from './host-agent-kit.ts'
 
@@ -29,14 +29,14 @@ export interface AgentAssemblySaveInputV1 {
   readonly skills: readonly string[]
   readonly blocks: readonly string[]
   readonly instructions?: string
-  readonly guestAccess: WorkbenchAgentDefinitionV1['guestAccess']
 }
 
 /** A session or task that still names a preset, used to warn before unregistering. */
 export interface AgentAssemblySessionUseV1 { readonly sessionKey: string; readonly title: string; readonly role: string }
 
 interface RevisionRef { readonly agentId: string; readonly revision: number }
-interface AgentAssemblySelectionV1 { readonly schemaVersion: 1; readonly registered: readonly RevisionRef[] }
+interface RegisteredRevisionV2 extends RevisionRef { readonly capabilities: readonly AgentCapabilityApprovalV2[] }
+interface AgentAssemblySelectionV2 { readonly schemaVersion: 2; readonly registered: readonly RegisteredRevisionV2[] }
 interface AgentAssemblySuggestionV1 { readonly schemaVersion: 1; readonly source: AgentImportSourceV1; readonly registered: readonly RevisionRef[] }
 const SOURCES: readonly AgentImportSourceV1[] = ['complete', 'template-signed', 'template-unsigned']
 
@@ -45,20 +45,35 @@ export class HostAgentAssemblyStore {
   private readonly rows = new Map<string, AgentAssemblyRegistrationV1>()
   /** Selection and the in-memory DSH registry must change as one operation per workbench. */
   private readonly mutationTails = new Map<string, Promise<void>>()
+  private readonly listeners = new Set<() => void>()
   /** Sessions and tasks that name a preset. The service wires this in once both stores exist. */
   sessionsUsing: (workbenchId: string, presetId: string) => readonly AgentAssemblySessionUseV1[] = () => []
 
   constructor(
     private readonly directory: HostWorkbenchDirectory,
     private readonly presets: Pick<AgentPresetRegistry, 'register'>,
-    private readonly kit?: Pick<HostAgentKit, 'missing'>,
+    private readonly kit?: Pick<HostAgentKit, 'missing' | 'catalog' | 'capability' | 'matchesApproval'>,
+    private readonly authorizeInvocation: (workbenchId: string, sessionId: string) => boolean = () => false,
   ) {}
 
   /** The registered revision behind a preset id, for the agent kit binder. */
-  binding(presetId: string): { workbenchId: string; definition: WorkbenchAgentDefinitionV1 } | undefined {
+  binding(presetId: string): { workbenchId: string; definition: WorkbenchAgentDefinitionV1; approvedCapabilities: readonly AgentCapabilityApprovalV2[] } | undefined {
     const row = this.rows.get(presetId)
-    return row?.status === 'registered' && this.registered.has(presetId) ? { workbenchId: row.workbenchId, definition: row.definition } : undefined
+    if (row?.status !== 'registered' || !this.registered.has(presetId)) return undefined
+    const approvedCapabilities = (this.readSelection(row.workbenchId).find(item => item.agentId === row.definition.agentId && item.revision === row.definition.revision)?.capabilities ?? [])
+      .filter(item => row.definition.tools.includes(item.id) && this.kit?.matchesApproval(item))
+    return { workbenchId: row.workbenchId, definition: row.definition, approvedCapabilities }
   }
+
+  catalog() { return this.kit?.catalog() ?? [] }
+
+  subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
+
+  isInvocationAuthorized(workbenchId: string, sessionId: string): boolean {
+    return this.authorizeInvocation(workbenchId, sessionId)
+  }
+
+  private notify() { for (const listener of [...this.listeners]) listener() }
 
   /** Re-derive availability after extensions come or go without changing disk selection. */
   async refreshAvailability(): Promise<void> {
@@ -73,9 +88,10 @@ export class HostAgentAssemblyStore {
             this.registered.delete(row.presetId)
           }
           this.remember(row.workbenchId, row.definition, 'saved')
-        } else if (row.status !== 'registered') this.remember(row.workbenchId, row.definition, 'saved')
+        } else this.remember(row.workbenchId, row.definition, row.status === 'registered' ? 'registered' : 'saved')
       }
     })))
+    this.notify()
   }
 
   /** Remove in-memory presets after the directory permanently drops a workbench. */
@@ -106,13 +122,13 @@ export class HostAgentAssemblyStore {
   /**
    * Whether Bay Agent may offer this preset inside one workbench. DSH presets
    * stay visible; assembled agents only show inside their own workbench, only
-   * while registered, and never to a guest when `guestAccess` is `none`.
+   * while registered, and never to a LAN guest.
    */
   offers(workbenchId: string, presetId: string, guest: boolean): boolean {
     if (!presetId.startsWith('bay:')) return true
     const row = this.rows.get(presetId)
     if (!row || row.workbenchId !== workbenchId || row.status !== 'registered') return false
-    return !guest || row.definition.guestAccess !== 'none'
+    return !guest
   }
 
   /** Read every workbench and register only the revisions a person selected. */
@@ -154,7 +170,8 @@ export class HostAgentAssemblyStore {
     return this.serial(workbenchId, async () => {
       validatePortableAgents(agents)
       const existing = new Set(this.readAll(workbenchId).map(row => `${row.agentId}@${row.revision}`))
-      for (const definition of agents.definitions) {
+      for (const rawDefinition of agents.definitions) {
+        const definition = parseAgentDefinition(rawDefinition)
         if (existing.has(`${definition.agentId}@${definition.revision}`)) continue
         await this.directory.writeAgentDefinition(workbenchId, definition.agentId, definition.revision, definition)
       }
@@ -172,7 +189,8 @@ export class HostAgentAssemblyStore {
       const root = this.rootOf(workbenchId)
       if (!root || !existsSync(path.join(root, '.dshbay', 'agents', 'selection.json'))) return
       await this.suggest(workbenchId, 'complete', this.readSelection(workbenchId))
-      await this.directory.writeAgentSelection(workbenchId, { schemaVersion: 1, registered: [] } satisfies AgentAssemblySelectionV1)
+      await this.directory.writeAgentSelection(workbenchId, { schemaVersion: 2, registered: [] } satisfies AgentAssemblySelectionV2)
+      this.notify()
     })
   }
 
@@ -183,8 +201,16 @@ export class HostAgentAssemblyStore {
 
   /** Write the next revision. The previous live revision stays registered until a person changes it. */
   async save(input: AgentAssemblySaveInputV1): Promise<AgentAssemblyRegistrationV1> {
+    return this.saveWithOrigin(input, 'manual')
+  }
+
+  async propose(input: AgentAssemblySaveInputV1): Promise<AgentAssemblyRegistrationV1> {
+    return this.saveWithOrigin(input, 'bay-proposal')
+  }
+
+  private async saveWithOrigin(input: AgentAssemblySaveInputV1, origin: 'manual' | 'bay-proposal'): Promise<AgentAssemblyRegistrationV1> {
     const definition: WorkbenchAgentDefinitionV1 = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       agentId: input.agentId,
       name: input.name.trim(),
       description: input.description.trim(),
@@ -193,9 +219,8 @@ export class HostAgentAssemblyStore {
       skills: [...new Set(input.skills)].sort(),
       blocks: [...new Set(input.blocks)],
       ...(input.instructions?.trim() ? { instructions: input.instructions.trim() } : {}),
-      guestAccess: input.guestAccess,
       revision: this.nextRevision(input.workbenchId, input.agentId),
-      origin: { kind: 'manual' },
+      origin: { kind: origin },
       updatedAt: new Date().toISOString(),
     }
     // A revision may be saved before its extensions are installed; registering it may not.
@@ -203,18 +228,46 @@ export class HostAgentAssemblyStore {
     const problem = problems[0]
     if (problem) throw new AgentAssemblyError(problem.message, problem.messageKey, problem.params)
     await this.directory.writeAgentDefinition(input.workbenchId, definition.agentId, definition.revision, definition)
-    return this.remember(input.workbenchId, definition, 'saved')
+    const row = this.remember(input.workbenchId, definition, 'saved')
+    this.notify()
+    return row
   }
 
   /** Make one saved revision the live DSH mode. Other revisions of the same agent stay saved. */
   async registerRevision(workbenchId: string, agentId: string, revision: number): Promise<AgentAssemblyRegistrationV1> {
+    return this.registerRevisionInternal(workbenchId, agentId, revision)
+  }
+
+  async approveAndRegisterRevision(workbenchId: string, agentId: string, revision: number, capabilityIds: readonly string[]): Promise<AgentAssemblyRegistrationV1> {
+    return this.registerRevisionInternal(workbenchId, agentId, revision, capabilityIds)
+  }
+
+  private async registerRevisionInternal(workbenchId: string, agentId: string, revision: number, approvedIds?: readonly string[]): Promise<AgentAssemblyRegistrationV1> {
     return this.serial(workbenchId, async () => {
       const definition = this.definition(workbenchId, agentId, revision)
       const missing = this.missing(definition)
       if (missing.length > 0) throw new AgentAssemblyError(`这个修订缺少扩展提供的工具或 Skill，不能注册：${missing.join('、')}`, 'assembly.missingExecutors', { tools: missing.join(', ') })
-      const row = await this.register(workbenchId, definition)
-      await this.writeSelection(workbenchId)
-      return row
+      const previous = this.readSelection(workbenchId)
+      const existing = previous.find(item => item.agentId === agentId && item.revision === revision)
+      const existingApprovals = (existing?.capabilities ?? []).filter(item => this.kit?.matchesApproval(item))
+      const capabilityIdsToStore = approvedIds === undefined ? existingApprovals.map(item => item.id) : [...new Set(approvedIds)]
+      const selected = new Set(definition.tools)
+      const invalid = capabilityIdsToStore.filter(id => !selected.has(id) || !this.kit?.capability(id))
+      if (invalid.length > 0) throw new AgentAssemblyError(`待批准能力不存在或未被该 Agent 选择：${invalid.join('、')}`, 'assembly.missingExecutors', { tools: invalid.join(', ') })
+      const approvals = approvedIds === undefined ? existingApprovals : capabilityIdsToStore.map(id => {
+        const capability = this.kit!.capability(id)!
+        return { id, version: capability.version, kind: capability.kind }
+      })
+      const nextSelection = [...previous.filter(item => item.agentId !== agentId || item.revision !== revision), { agentId, revision, capabilities: approvals }]
+      await this.writeSelection(workbenchId, nextSelection)
+      try {
+        const row = await this.register(workbenchId, definition)
+        this.notify()
+        return row
+      } catch (error) {
+        await this.writeSelection(workbenchId, previous)
+        throw error
+      }
     })
   }
 
@@ -227,10 +280,12 @@ export class HostAgentAssemblyStore {
       const definition = this.definition(workbenchId, agentId, revision)
       const presetId = presetIdFor(workbenchId, definition)
       const sessions = this.sessionsUsing(workbenchId, presetId)
+      const previous = this.readSelection(workbenchId)
+      await this.writeSelection(workbenchId, previous.filter(item => item.agentId !== agentId || item.revision !== revision))
       const dispose = this.registered.get(presetId)
       if (dispose) { await dispose(); this.registered.delete(presetId) }
       const row = this.remember(workbenchId, definition, 'saved')
-      await this.writeSelection(workbenchId)
+      this.notify()
       return { row, sessions }
     })
   }
@@ -296,33 +351,53 @@ export class HostAgentAssemblyStore {
       })
   }
 
-  private readSelection(workbenchId: string): readonly RevisionRef[] {
+  private readSelection(workbenchId: string): readonly RegisteredRevisionV2[] {
     const root = this.rootOf(workbenchId)
     if (!root) return []
     const file = path.join(root, '.dshbay', 'agents', 'selection.json')
     if (!existsSync(file)) return []
     try {
-      const value = JSON.parse(readFileSync(file, 'utf8')) as Partial<AgentAssemblySelectionV1>
-      return Array.isArray(value.registered) ? value.registered.filter(row => typeof row?.agentId === 'string' && Number.isInteger(row.revision)) : []
+      const value = JSON.parse(readFileSync(file, 'utf8')) as { schemaVersion?: unknown; registered?: unknown[] }
+      if ((value.schemaVersion !== 1 && value.schemaVersion !== 2) || !Array.isArray(value.registered)) return []
+      return value.registered.flatMap(raw => {
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return []
+        const row = raw as Record<string, unknown>
+        if (typeof row.agentId !== 'string' || !Number.isInteger(row.revision) || (row.revision as number) < 1) return []
+        const capabilities: AgentCapabilityApprovalV2[] = value.schemaVersion === 2 && Array.isArray(row.capabilities)
+          ? row.capabilities.flatMap(item => {
+            if (typeof item !== 'object' || item === null || Array.isArray(item)) return []
+            const approval = item as Record<string, unknown>
+            if (typeof approval.id !== 'string' || typeof approval.version !== 'string' || !approval.version || (approval.kind !== 'tool' && approval.kind !== 'skill')) return []
+            return [{ id: approval.id, version: approval.version, kind: approval.kind as AgentCapabilityApprovalV2['kind'] }]
+          })
+          : []
+        return [{ agentId: row.agentId, revision: row.revision as number, capabilities }]
+      })
     } catch { return [] }
   }
 
-  private async writeSelection(workbenchId: string): Promise<void> {
-    const registered = this.list(workbenchId)
-      .filter(row => row.status === 'registered')
-      .map(row => ({ agentId: row.definition.agentId, revision: row.definition.revision }))
-    await this.directory.writeAgentSelection(workbenchId, { schemaVersion: 1, registered } satisfies AgentAssemblySelectionV1)
+  private async writeSelection(workbenchId: string, registered: readonly RegisteredRevisionV2[]): Promise<void> {
+    await this.directory.writeAgentSelection(workbenchId, {
+      schemaVersion: 2,
+      registered: registered.map(item => ({ agentId: item.agentId, revision: item.revision, capabilities: item.capabilities.map(capability => ({ ...capability })) })),
+    } satisfies AgentAssemblySelectionV2)
   }
 
   private remember(workbenchId: string, definition: WorkbenchAgentDefinitionV1, status: 'saved' | 'registered', reason?: string): AgentAssemblyRegistrationV1 {
     const presetId = presetIdFor(workbenchId, definition)
     const missing = this.missing(definition)
+    const selection = this.readSelection(workbenchId).find(item => item.agentId === definition.agentId && item.revision === definition.revision)
+    const approvedCapabilities = (selection?.capabilities ?? []).filter(item => this.kit?.matchesApproval(item) && definition.tools.includes(item.id))
+    const approvedIds = new Set(approvedCapabilities.map(item => item.id))
+    const pendingCapabilities = definition.tools.filter(id => !approvedIds.has(id))
     const suggestion = this.readSuggestion(workbenchId)
     const suggested = suggestion?.registered.some(row => row.agentId === definition.agentId && row.revision === definition.revision) ? suggestion.source : undefined
     const row: AgentAssemblyRegistrationV1 = { workbenchId, definition, presetId,
       status: status === 'registered' ? 'registered' : missing.length > 0 ? 'unavailable' : 'saved',
       ...(reason === undefined ? {} : { reason }),
       ...(missing.length === 0 ? {} : { missing }),
+      ...(approvedCapabilities.length === 0 ? {} : { approvedCapabilities }),
+      ...(pendingCapabilities.length === 0 ? {} : { pendingCapabilities }),
       ...(suggested === undefined ? {} : { suggested }) }
     this.rows.set(presetId, row)
     return row
@@ -342,5 +417,6 @@ export class HostAgentAssemblyStore {
     for (const dispose of this.registered.values()) await dispose()
     this.registered.clear()
     this.rows.clear()
+    this.listeners.clear()
   }
 }

@@ -1,6 +1,12 @@
 import type { WorkbenchEditorCatalogRow } from './catalog.ts'
 import { createSessionTab, type GroupNode, type JsonValue, type TabDocument, type SessionBindingV1 } from './model.ts'
 import type { WorkbenchEditorBindingRequirementV1 } from '../module-contract.ts'
+import { sidebarImplementationState } from '../client/sidebar-compatibility.ts'
+import { browserSafeUuid } from '../browser-safe-id.ts'
+
+export function workbenchNativeNavigationState(kind: string, params: unknown): { nativeNavigationId?: string } {
+  return kind === 'timeline' && params !== undefined ? { nativeNavigationId: browserSafeUuid() } : {}
+}
 
 export interface WorkbenchEditorAvailabilityContextV1 {
   readonly hasWorkspace: boolean
@@ -29,6 +35,7 @@ export function editorsAvailableForWorkbenchContext(
 
 /** Render scope does not replace the editor's declared binding requirement. */
 export function createFloatingEditorTab(editor: WorkbenchEditorCatalogRow, id: string, binding?: SessionBindingV1, state: JsonValue = {}): TabDocument {
+  state = sidebarImplementationState(editor, state)
   const requirement = workbenchEditorBindingRequirement(editor)
   const requiresBinding = requirement === 'session' || editor.scope === 'session'
     || (requirement !== 'none' && editor.declaration?.binding?.unbound !== 'available')

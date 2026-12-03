@@ -24,6 +24,7 @@ export interface WorkbenchAreaTabSummary {
   title: string
   icon: string
   iconSvg?: WorkbenchEditorPresentation['iconSvg']
+  nativeIcon?: WorkbenchEditorPresentation['nativeIcon']
   status: WorkbenchAreaTabStatus
   statusLabel: string
   selected: boolean
@@ -112,6 +113,7 @@ export function buildWorkbenchAreaTabRows(input: {
       title,
       icon: presentation.icon,
       ...(presentation.iconSvg ? { iconSvg: presentation.iconSvg } : {}),
+      ...(presentation.nativeIcon ? { nativeIcon: presentation.nativeIcon } : {}),
       status,
       statusLabel: label,
       selected,
