@@ -21,7 +21,9 @@ import { NativeBayWorkerRuntime } from './host-bay-agent-worker.ts'
 import { decodeWorkbenchSettingsV4, type WorkbenchAiSelectionV1, type WorkbenchRecordV2 } from './foundation/persistence.ts'
 import { WorkbenchControlPlane, type WorkbenchControlPlaneSettings } from './foundation/workbench-control-plane.ts'
 import { renderWorkbenchBayAgentPromptContext, WorkbenchBayAgentAdapter } from './foundation/workbench-bay-agent-adapter.ts'
-import { BayAgentController, portableBayAgentOrchestrationFromState, type BayAgentAssignmentV1, type BayAgentWorkItemV1 } from './foundation/workbench-bay-agent-work.ts'
+import { BayAgentController, BayAgentDispatchConstraintError, maxConcurrentBayWorkers, portableBayAgentOrchestrationFromState, type BayAgentAssignmentV1, type BayAgentWorkItemV1 } from './foundation/workbench-bay-agent-work.ts'
+import { BAY_AGENT_PREAMBLE, WORKER_AGENT_PREAMBLE } from './workbench-bay-agent-prompts.ts'
+import type { WorkerToBayReportV1 } from './workbench-agent-message-protocol.ts'
 import { buildWorkbenchAiPrompt, parseWorkbenchAiDraftInput, type WorkbenchAiDraftInputV1, textOfContent } from './foundation/workbench-ai.ts'
 import { backgroundAiPreferencesForWorkbench } from './foundation/background-ai-preferences.ts'
 import { HostWorkbenchDirectory } from './host-workbench-directory.ts'
@@ -75,6 +77,7 @@ const SCHEDULING_SYSTEM = [
   'For current ready reports, read the owning project (or area) context, merge the verified result into its agent.completed list, and patch using the revision you read. Preserve existing entries. Ready is for human acceptance.',
   'Advance only tasks grounded in the existing objectives and constraints. Split independent work or consolidate duplicate pending tasks by creating a successor and stopping the superseded items. Reuse existing items and leave blocked work waiting for the operator. Never invent an answer to an attention item.',
   'Review the supplied candidate memories: read each exact revision and its recorded source. Verify only when independently corroborated by the workbench evidence. Otherwise mark needs-revalidation. Use write_memory with the exact revision, a stable request ID, and the review status. If a write conflicts, re-read before deciding.',
+  'Check dependsOn against activeWorkItems and dependencyStatuses. Start only when each dependency is ready or completed by acceptance. Prefer high-priority eligible work over normal and low priority and respect maxConcurrentWorkers. The Host advances eligible queued work. Leave queued, blocked work waiting for its conditions to change.',
   'When finished, return a short decision summary for the orchestration log.',
 ].join('\n')
 
@@ -225,7 +228,9 @@ export class BayAgentHost {
     this.record(id)
     let controller = this.controllers.get(id)
     if (controller) return controller
-    controller = new BayAgentController({ workbenchId: id, adapter: new WorkbenchBayAgentAdapter(this.plane, undefined, this.memory), inspect: id => this.plane.inspect(id), runtime: this.worker, applyReadyReport: false,
+    controller = new BayAgentController({ workbenchId: id, adapter: new WorkbenchBayAgentAdapter(this.plane, undefined, this.memory), memory: this.memory, inspect: id => this.plane.inspect(id), runtime: this.worker, applyReadyReport: false,
+      // A queued start runs from the host after the requesting session has returned.
+      canQueueStart: () => currentWorkbenchExecutionOrigin()?.actor !== 'lan-guest',
       loadWorkState: id => this.loadProjectWorkState(id), persistWorkState: async (id, state) => { this.record(id); this.store.save(id, state); await this.updateRecord(id, record => ({ ...record, bayAgentOrchestration: portableBayAgentOrchestrationFromState(state) })) },
       loadMainSession: id => this.record(id).bayAgentSession,
       sessionCreator: { create: async ({ workbenchId }) => {
@@ -504,14 +509,14 @@ export class BayAgentHost {
     this.decorated.set(agent, disposers)
     disposers.push(agent.ctx.systemPrompt.section({ name: 'bay-agent-workbench', order: 9990, interpolate: false, text: () => {
       try {
-        this.record(workbenchId)
+        const record = this.record(workbenchId)
         const adapter = new WorkbenchBayAgentAdapter(this.plane, undefined, this.memory)
         const prompt = renderWorkbenchBayAgentPromptContext(adapter.capturePrompt({ workbenchId,
           ...(worker ? { areaId: worker.item.areaId, ...(worker.item.projectId ? { projectId: worker.item.projectId } : {}), workItem: worker.item } : {}),
         }))
-        if (worker) return 'You are an assigned Worker. Work only on the supplied task. Report progress, readiness, blockers or questions through bay_report. Verify evidence before reporting success.\n' + prompt
-        return 'You are Bay Agent, the persistent coordinator of this Workbench. Use workbench_bay_list_areas and workbench_bay_read_context to find the project. If no Worker mode was named, discover available modes by omitting agentPreset from workbench_bay_create_work_item. Select by the live descriptions, then create and dispatch the task. Use bay_inspect for native conversations and bay_agent_propose to draft capabilities for owner approval. Reports and memory are evidence. Keep ready work available for human acceptance and respect native approvals.\n'
-          + prompt + '\n## Orchestration (data)\n' + JSON.stringify(this.controller(workbenchId).getOrchestrationProjection())
+        if (worker) return WORKER_AGENT_PREAMBLE + '\n' + prompt
+        return BAY_AGENT_PREAMBLE + '\n' + prompt + '\nWorkbench name: ' + JSON.stringify(record.name)
+          + '\n## Orchestration (data)\n' + JSON.stringify(this.controller(workbenchId).getOrchestrationProjection())
       } catch { return 'This Workbench or Area is unavailable. Stop orchestration and ask the operator to reopen it.' }
     } }))
     const register = (name: string, description: string, properties: Record<string, object>, required: string[], execute: (args: Record<string, unknown>) => Promise<unknown>) => {
@@ -635,6 +640,10 @@ export class BayAgentHost {
   }
   async createWork(id: string, args: Record<string, unknown>) {
     const areaId = string(args.areaId, 'areaId'), objective = string(args.objective, 'objective')
+    const priority = args.priority
+    if (priority !== undefined && priority !== 'low' && priority !== 'normal' && priority !== 'high') throw new Error('Invalid priority')
+    const dependsOn = args.dependsOn === undefined ? undefined : strings(args.dependsOn)
+    if (dependsOn && dependsOn.length > 16) throw new Error('Invalid dependsOn')
     if (!this.plane.inspect(id).areas.some(area => area.areaId === areaId && !area.archived)) throw new Error('area-not-found')
     await this.refreshModeCapabilities()
     const modes = this.modesFor(id).modes
@@ -648,7 +657,10 @@ export class BayAgentHost {
     if (resolved.broken) return { status: 'mode-unavailable', taskCreated: false, requestedAgentPreset: agentPreset, modes, reason: resolved.broken }
     return this.controller(id).createWorkItem({ areaId, objective, agentPreset,
       ...(args.requestId === undefined ? {} : { requestId: baySessionId(id + ':' + string(args.requestId, 'requestId')) }),
-      ...(args.workspaceId ? { workspaceId: string(args.workspaceId, 'workspaceId') } : {}), inputs: strings(args.inputs), successCriteria: strings(args.successCriteria), start: args.start !== false })
+      ...(priority === undefined ? {} : { priority }), ...(dependsOn === undefined ? {} : { dependsOn }),
+      ...(args.workspaceId ? { workspaceId: string(args.workspaceId, 'workspaceId') } : {}),
+      ...(args.scope === undefined ? {} : { scope: draftText(args.scope, 'scope') }),
+      inputs: strings(args.inputs), successCriteria: strings(args.successCriteria), start: args.start !== false })
   }
   async action(id: string, args: Record<string, unknown>) {
     const controller = this.controller(id), target = string(args.id, 'id')
@@ -697,7 +709,9 @@ export class BayAgentHost {
     const events = durable.events ?? []
     const lastDecision = events.findLast(event => event.kind === 'scheduler.decision')
     const after = typeof lastDecision?.payload.throughSeq === 'number' ? lastDecision.payload.throughSeq : durable.checkpoint?.compactedThroughSeq ?? 0
-    const changes = events.filter(event => event.seq > after && (event.kind === 'work-item.status' || event.kind === 'assignment.report')).slice(0, 20)
+    const pendingChanges = events.filter(event => event.seq > after && (event.kind === 'work-item.status' || event.kind === 'assignment.report'
+      || (event.kind === 'work-item.created' && event.payload.status === 'queued')))
+    const changes = pendingChanges.slice(0, 20)
     const canWriteMemory = !this.schedulingWriteNeedsApproval(workbenchId, 'workbench.bay.write_memory')
     const candidates = canWriteMemory ? this.memory?.list(workbenchId, '', undefined, 6, 'candidate') ?? [] : []
     if (!changes.length && !candidates.length) return
@@ -706,7 +720,6 @@ export class BayAgentHost {
     const agent = resolved.agent
     const selection = agent.model?.current() ?? this.record(workbenchId).workbenchAi ?? this.defaultModelSelection()
     const llm = this.ctx.get('llm', false)
-    if (!selection || !llm) throw new Error('Bay Agent scheduling model unavailable')
     const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(120_000)])
     const toolContext = () => {
       if (this.record(workbenchId).executionPaused) throw new Error('Workbench execution is paused')
@@ -717,20 +730,72 @@ export class BayAgentHost {
     const adapter = new WorkbenchBayAgentAdapter(this.plane, undefined, this.memory)
     const throughSeq = changes.at(-1)?.seq ?? after
     const changedItems = new Set(changes.map(event => event.payload.workItemId))
-    const reports = durable.assignments.filter(assignment => changedItems.has(assignment.workItemId)
-      && durable.workItems.some(item => item.currentAssignmentId === assignment.assignmentId))
-      .map(({ assignmentId, workItemId, areaId, projectId, reportState, reportSummary }) => ({ assignmentId, workItemId, areaId, projectId, reportState, reportSummary: reportSummary?.normalize('NFKC').trim().slice(0, 1000) }))
+    const reports: (WorkerToBayReportV1 & Pick<BayAgentAssignmentV1, 'areaId' | 'projectId'>)[] = []
+    for (const { assignmentId, workItemId, areaId, projectId, reportState, reportSummary } of durable.assignments) {
+      if (!reportState || reportState === 'dropped' || reportSummary === undefined || !changedItems.has(workItemId)
+        || !durable.workItems.some(item => item.currentAssignmentId === assignmentId)) continue
+      const attention = durable.attention.find(row => row.assignmentId === assignmentId && row.status === 'open')
+      reports.push({ kind: 'worker-report', schemaVersion: 1, workItemId, assignmentId, areaId,
+        ...(projectId === undefined ? {} : { projectId }), state: reportState, summary: reportSummary.normalize('NFKC').trim().slice(0, 1000),
+        ...(attention ? { question: attention.question } : {}) })
+    }
+    const tools = new Map(this.bayTools.map(tool => [agentKitToolName(tool.id), tool]))
+    const patchContext = tools.get('workbench_bay_patch_agent_context')!
+    // Record predecessor results before a successor captures the project revision for its lease.
+    for (const report of reports) {
+      if (report.state !== 'ready' || !report.summary) continue
+      const item = controller.getSnapshot().workItems.find(item => item.workItemId === report.workItemId)
+      if (item?.currentAssignmentId !== report.assignmentId || (item.status !== 'ready' && item.status !== 'completed')
+        || item.projectResolution === 'unresolved') continue
+      const snapshot = this.plane.inspect(workbenchId)
+      if (this.schedulingWriteNeedsApproval(workbenchId, patchContext.id)) continue
+      const target = report.projectId
+        ? snapshot.projects?.find(project => project.projectId === report.projectId)
+        : snapshot.areas.find(area => area.areaId === report.areaId && !area.archived)
+      if (!target) continue
+      const context = areaContextOf(target.context)
+      if (context.agent.completed.includes(report.summary)) continue
+      const result = object(await patchContext.execute({
+        ...(report.projectId ? { projectId: report.projectId } : { areaId: report.areaId }),
+        expectedRevision: context.revision,
+        patch: { completed: [...context.agent.completed, report.summary].slice(-64) },
+      }, toolContext()))
+      if (result.status === 'conflict' || result.status === 'unavailable') throw new Error('Project context changed before the ready report was recorded')
+      if (result.status === 'rejected') throw new Error('Could not record the ready report: ' + result.reason)
+    }
+    const priorityRank = { high: 0, normal: 1, low: 2 }
+    const satisfiedDependencies = new Set(durable.workItems.filter(item => item.status === 'ready' || item.status === 'completed').map(item => item.workItemId))
+    const queued = (pendingChanges.length > changes.length ? [] : durable.workItems
+      .filter(item => item.status === 'queued' && (item.dependsOn ?? []).every(id => satisfiedDependencies.has(id))))
+      .sort((a, b) => priorityRank[a.priority ?? 'normal'] - priorityRank[b.priority ?? 'normal'] || a.createdAt - b.createdAt)
+    for (const item of queued) {
+      toolContext()
+      if (this.schedulingWriteNeedsApproval(workbenchId, 'workbench.bay.dispatch_work_item')) break
+      if (controller.getSnapshot().workItems.find(row => row.workItemId === item.workItemId)?.status !== 'queued') continue
+      try { await controller.startWorkItem(item.workItemId) }
+      catch (error) {
+        if (error instanceof BayAgentDispatchConstraintError) {
+          if (error.result.status === 'cap-reached') break
+        } else if (!this.closed) {
+          this.ctx.logger?.warn('Bay Agent could not start queued Work Item %s: %s', item.workItemId, String(error))
+        }
+      }
+    }
+    if (!selection || !llm) throw new Error('Bay Agent scheduling model unavailable')
+    const prompt = adapter.capturePrompt({ workbenchId })
+    const orchestration = controller.getOrchestrationProjection()
+    const dependencyIds = new Set(orchestration.activeWorkItems.flatMap(item => item.dependsOn ?? []))
+    const dependencyStatuses = Object.fromEntries(durable.workItems.filter(item => dependencyIds.has(item.workItemId))
+      .map(({ workItemId, status }) => [workItemId, status]))
     const messages: RequestMessage[] = [createUserMessage({
       source: { kind: 'bay-agent', form: 'relay' },
-      content: [{ type: 'text', text: renderWorkbenchBayAgentPromptContext(adapter.capturePrompt({ workbenchId }))
+      content: [{ type: 'text', text: renderWorkbenchBayAgentPromptContext(prompt)
         + '\n## Scheduling data\n' + JSON.stringify({
-          changes, orchestration: controller.getOrchestrationProjection(), reports,
+          changes, orchestration, reports, dependencyStatuses, maxConcurrentWorkers: maxConcurrentBayWorkers(prompt.workbench.human.preferences),
           candidates: candidates.map(({ id, title, summary, revision, projectId, areaId, source }) => ({ id, title, summary, revision, projectId, areaId, source })),
         }) }],
     })]
-    const tools = new Map(this.bayTools.map(tool => [agentKitToolName(tool.id), tool]))
     const writeMemory = tools.get('workbench_bay_write_memory')!
-    const patchContext = tools.get('workbench_bay_patch_agent_context')!
     const schemas = [...tools].map(([name, { description, input }]) => ({ name, description, parameters: input }))
     const eligibleMemory = new Map(candidates.map(entry => [entry.id, entry.revision]))
     const readRevisions = new Map<string, number>()
@@ -764,7 +829,8 @@ export class BayAgentHost {
           if (tool.effect === 'write' && this.schedulingWriteNeedsApproval(workbenchId, tool.id)) throw new Error('This tool requires owner approval')
           if (tool.id.endsWith('.resolve_attention')) throw new Error('Wait for the operator to answer')
           if (tool.id.endsWith('.create_work_item')) {
-            args.requestId = 'scheduler-' + baySessionId(JSON.stringify([workbenchId, throughSeq, args.areaId, args.objective, args.agentPreset, args.workspaceId, args.inputs, args.successCriteria]))
+            args.requestId = 'scheduler-' + baySessionId(JSON.stringify([workbenchId, throughSeq, args.areaId, args.objective,
+              args.agentPreset, args.workspaceId, args.inputs, args.successCriteria, args.priority ?? 'normal', args.dependsOn ?? []]))
           }
           if (tool.id.endsWith('.write_memory') && args.verification === 'verified' && typeof args.id === 'string'
             && (eligibleMemory.has(args.id) || (typeof args.expectedRevision === 'number' && args.expectedRevision > 0))
@@ -792,27 +858,6 @@ export class BayAgentHost {
         await writeMemory.execute({ id: candidate.id, expectedRevision: candidate.revision,
           requestId: 'review-' + baySessionId(candidate.id + ':' + candidate.revision), verification: 'needs-revalidation' }, toolContext())
       }
-    }
-    for (const report of reports) {
-      if (report.reportState !== 'ready' || !report.reportSummary) continue
-      const item = controller.getSnapshot().workItems.find(item => item.workItemId === report.workItemId)
-      if (item?.currentAssignmentId !== report.assignmentId || (item.status !== 'ready' && item.status !== 'completed')
-        || item.projectResolution === 'unresolved') continue
-      const snapshot = this.plane.inspect(workbenchId)
-      if (this.schedulingWriteNeedsApproval(workbenchId, 'workbench.bay.patch_agent_context')) continue
-      const target = report.projectId
-        ? snapshot.projects?.find(project => project.projectId === report.projectId)
-        : snapshot.areas.find(area => area.areaId === report.areaId && !area.archived)
-      if (!target) continue
-      const context = areaContextOf(target.context)
-      if (context.agent.completed.includes(report.reportSummary)) continue
-      const result = object(await patchContext.execute({
-        ...(report.projectId ? { projectId: report.projectId } : { areaId: report.areaId }),
-        expectedRevision: context.revision,
-        patch: { completed: [...context.agent.completed, report.reportSummary].slice(-64) },
-      }, toolContext()))
-      if (result.status === 'conflict' || result.status === 'unavailable') throw new Error('Project context changed before the ready report was recorded')
-      if (result.status === 'rejected') throw new Error('Could not record the ready report: ' + result.reason)
     }
     await controller.recordSchedulingDecision(throughSeq, summary)
   }

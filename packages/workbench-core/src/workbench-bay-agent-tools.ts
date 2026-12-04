@@ -1,5 +1,5 @@
 import type { AgentKitToolEffectV1, AgentKitToolV1 } from './agent-kit-contract.ts'
-import type { BayAgentController } from './foundation/workbench-bay-agent-work.ts'
+import { BayAgentDispatchConstraintError, type BayAgentController } from './foundation/workbench-bay-agent-work.ts'
 import type { WorkbenchControlPlane } from './foundation/workbench-control-plane.ts'
 import type { WorkbenchMemoryStore, WorkbenchMemoryWrite, MemorySource } from './workbench-memory-contract.ts'
 import { areaContextOf } from './foundation/workbench-context.ts'
@@ -130,19 +130,25 @@ export function createWorkbenchBayAgentTools(deps: ToolDependencies): readonly A
     }),
     tool('create_work_item', 'write', 'Draft a Work Item without starting it. Omit agentPreset to discover eligible presets without creating an item.', {
       areaId: text, objective: text, agentPreset: text, workspaceId: text, successCriteria: textList, inputs: textList, requestId: text,
+      priority: { enum: ['low', 'normal', 'high'] }, dependsOn: { type: 'array', items: text, maxItems: 16 },
     }, ['areaId', 'objective'], (id, args) => deps.createWork(id, { ...args, start: false })),
     tool('dispatch_work_item', 'write', 'Start, stop or retry an existing Work Item. Ready items are reserved for human acceptance.', {
       workItemId: text, action: { enum: ['start', 'stop', 'retry'] },
-    }, ['workItemId', 'action'], (id, args) => {
+    }, ['workItemId', 'action'], async (id, args) => {
       const controller = deps.controller(id), workItemId = string(args.workItemId, 'workItemId')
       const item = controller.getSnapshot().workItems.find(row => row.workItemId === workItemId)
       if (!item) throw new Error('Work Item not found in this Workbench')
       if (item.status === 'ready' || item.status === 'completed') throw new Error('Work Item already ready for review or completed')
-      switch (args.action) {
-        case 'start': return controller.startWorkItem(workItemId)
-        case 'stop': return controller.stopWorkItem(workItemId)
-        case 'retry': return controller.retryWorkItem(workItemId)
-        default: throw new Error('Invalid dispatch action')
+      try {
+        switch (args.action) {
+          case 'start': return await controller.startWorkItem(workItemId)
+          case 'stop': return await controller.stopWorkItem(workItemId)
+          case 'retry': return await controller.retryWorkItem(workItemId)
+          default: throw new Error('Invalid dispatch action')
+        }
+      } catch (error) {
+        if (error instanceof BayAgentDispatchConstraintError) return error.result
+        throw error
       }
     }),
     tool('resolve_attention', 'write', 'Resume a Work Item using a confirmed answer. Native approvals must be handled in DSH.', {

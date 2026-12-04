@@ -67,7 +67,7 @@ export class NativeBayWorkerRuntime implements BayAgentWorkerRuntimeV1 {
     const prepared = { ...assignment, ...result, workerSessionId: target.sessionId }
     try {
       await this.options.decorate(target.sessionId, item, prepared)
-      await this.options.deliver(target.sessionId, 'assignment:' + assignment.assignmentId, '执行以下 Bay Agent 任务。完成、受阻或需要输入时调用 bay_report；不要把空闲状态当成完成。\n' + input.prompt, () => {
+      await this.options.deliver(target.sessionId, 'assignment:' + assignment.assignmentId, input.prompt, () => {
         this.assertTarget(item, prepared)
       })
       await this.observeAssignment({ workItem: item, assignment: prepared })

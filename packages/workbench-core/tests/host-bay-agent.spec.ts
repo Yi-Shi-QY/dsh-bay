@@ -149,6 +149,54 @@ it('routes only the tools of the authenticated Workbench session and denies stal
   expect(await stale.json()).toMatchObject({ error: 'Worker lease stale: context-advanced' })
 })
 
+it('returns structured dispatch constraints and starts the highest-priority successor with the latest project context', async () => {
+  const fixture = setup()
+  const directory = new HostWorkbenchDirectory(join(fixture.profile, 'directory'), { create: async (folder: string) => ({ id: folder }) } as never)
+  const areaId = 'area-a', workbenchId = 'a'
+  const record = { ...fixture.value.workbenches.a!, document: migrateDocumentV2ToV3({ version: 2, root: group(areaId), activeGroupId: areaId }) }
+  await directory.create({ requestId: 'dependency-project', parentPath: fixture.profile, folderName: 'workbench', record })
+  await directory.bindArea({ workbenchId, areaId, relativePath: 'research', createDirectory: true, expectedRevision: directory.getSnapshot().revision })
+  const host = fixture.create(fixture.ctx, directory)
+  const current = host.plane.inspect(workbenchId).context
+  await expect(host.plane.patchContext({ scope: 'workbench', workbenchId, writer: 'human', section: 'human',
+    expectedRevision: current.revision, patch: { preferences: ['maxConcurrentWorkers:1'] } })).resolves.toMatchObject({ status: 'committed' })
+  const main = await host.ensure(workbenchId)
+  const agent = fixture.agents.get(main)!
+  const execution = { agent, signal: new AbortController().signal }
+  const create = async (objective: string, scheduling = {}) => (await agent.tools.get('workbench_bay_create_work_item')
+    .execute({ areaId, objective, agentPreset: 'creator', ...scheduling }, execution)).result
+  const start = (workItemId: string) => agent.tools.get('workbench_bay_dispatch_work_item').execute({ action: 'start', workItemId }, execution)
+  const status = (id: string) => host.snapshot(workbenchId).workItems.find(item => item.workItemId === id)?.status
+  const assignment = (id: string) => host.snapshot(workbenchId).assignments.find(item => item.workItemId === id)
+
+  const predecessor = await create('Prepare data')
+  await start(predecessor.workItemId)
+  const low = await create('Review notes', { priority: 'low' })
+  await expect(start(low.workItemId)).resolves.toEqual({ result: { status: 'cap-reached', cap: 1 } })
+  const high = await create('Analyze data', { priority: 'high', dependsOn: [predecessor.workItemId] })
+  expect(high).toMatchObject({ priority: 'high', dependsOn: [predecessor.workItemId] })
+  await expect(start(high.workItemId)).resolves.toEqual({ result: { status: 'dependency-not-met', unmetDependencies: [predecessor.workItemId] } })
+  const draft = await create('Draft for later', { priority: 'high' })
+  expect(status(high.workItemId)).toBe('queued')
+  expect(assignment(high.workItemId)).toBeUndefined()
+
+  const workerA = fixture.agents.get(assignment(predecessor.workItemId)!.workerSessionId!)!
+  await workerA.tools.get('bay_report').execute({ state: 'ready', summary: 'Verified input data' })
+  await vi.waitFor(() => expect(assignment(high.workItemId)?.workerSessionId).toBeTruthy(), { timeout: 6000 })
+  expect(status(predecessor.workItemId)).toBe('ready')
+  expect(status(high.workItemId)).toBe('running')
+  expect(status(low.workItemId)).toBe('queued')
+  expect(status(draft.workItemId)).toBe('proposed')
+  expect(host.plane.inspect(workbenchId).areas[0]!.context.agent.completed).toContain('Verified input data')
+  const workerB = fixture.agents.get(assignment(high.workItemId)!.workerSessionId!)!
+  await vi.waitFor(() => expect(workerB.inbox.nextTurn).toHaveLength(1))
+  await expect(workerB.tools.get('workbench_worker_read_context').execute({}, { ...execution, agent: workerB })).resolves.toBeDefined()
+  await vi.waitFor(() => {
+    const reports = fixture.stream.mock.calls.flatMap(([request]) => request.messages.map((message: { content: unknown }) => JSON.stringify(message.content)))
+    expect(reports.some((report: string) => report.includes('worker-report') && report.includes('Verified input data'))).toBe(true)
+  })
+})
+
 it('reviews Worker memory revisions and records ready reports in a silent scheduling turn', async () => {
   const fixture = setup()
   const directory = new HostWorkbenchDirectory(join(fixture.profile, 'directory'), {
@@ -379,7 +427,8 @@ it('dispatches a native Worker, persists its mapping before the prompt, and acce
   const fixture = setup(), host = fixture.create(), main = await host.ensure('a')
   const area = host.plane.inspect('a').areas[0]!
   const original = area.modules.map(row => row.binding)
-  const result = await host.request({ workbenchId: 'a', action: 'create', input: { areaId: area.areaId, objective: 'Implement task', workspaceId: 'workspace-a', agentPreset: 'creator', successCriteria: ['verified'] } })
+  const result = await host.request({ workbenchId: 'a', action: 'create', input: { areaId: area.areaId, objective: 'Implement task', scope: 'Research notes',
+    workspaceId: 'workspace-a', agentPreset: 'creator', inputs: ['Use approved sources'], successCriteria: ['verified'] } })
   const assignment = result.snapshot.assignments[0]!
   expect(assignment.workerSessionId).not.toBe(main)
   expect(assignment.moduleInstanceId).toBeTruthy()
@@ -387,6 +436,13 @@ it('dispatches a native Worker, persists its mapping before the prompt, and acce
   expect(host.plane.inspect('a').areas[0]!.modules.slice(0, original.length).map(row => row.binding)).toEqual(original)
   const worker = fixture.agents.get(assignment.workerSessionId!)!
   expect(worker.inbox.nextTurn[0].source.kind).toBe('bay-agent')
+  const directive = worker.inbox.nextTurn[0].content[0].text
+  expect(directive).toContain('## Assignment')
+  expect(directive).toContain('Objective: Implement task\nScope: Research notes')
+  expect(directive).toContain('## Inputs\n- Use approved sources')
+  expect(directive).toContain('## Success criteria\n- verified')
+  expect(directive).not.toContain('"schemaVersion": 1')
+  expect(worker.sections.get('bay-agent-workbench').text()).toContain('You are an assigned Worker for this Workbench Area.')
   expect(createBayAgentStore(fixture.profile).load('a').assignments[0]?.workerSessionId).toBe(assignment.workerSessionId)
   await worker.tools.get('bay_report').execute({ state: 'ready', summary: 'Verified result' })
   expect(host.snapshot('a').workItems[0]?.status).toBe('ready')
