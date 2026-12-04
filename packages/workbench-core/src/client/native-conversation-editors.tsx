@@ -647,15 +647,14 @@ export function createWorkbenchNativeConversationEditors(ctx: Context) {
     // including settling while history is opening and continuable subagent
     // parent availability is still being resolved.
     const presentation = conversationPresentationOf(owner.sessionId, session as SessionSnapshot, conversation, summaryBlank)
-    // Main already belongs to its Workbench. The native new-conversation hero
-    // asks for a Workspace and can replace the Session, so use its persistent
-    // chat presentation even before the first message. Workers keep the hero.
-    const hero = presentation.hero && owner.instanceId !== 'bay-agent-main'
+    // Bay Main already belongs to the Workbench. Use the docked composer even
+    // before the first message, while preserving the history settling phase.
+    const phase = presentation.phase === 'hero' && owner.instanceId === 'bay-agent-main' ? 'active' : presentation.phase
     const { SessionProvider, renderFactorySlot } = owner
     const onWorkspaceSelected = useCallback<WorkspaceSelectedHandler>(async workspaceId => {
       if (workspaceId !== owner.workspaceId) throw new Error('The Workbench conversation is already bound')
     }, [owner.workspaceId])
-    const contentProps = { variant: 'embedded' as const, phase: presentation.phase, hero, onWorkspaceSelected }
+    const contentProps = { variant: 'embedded' as const, phase, hero: phase === 'hero', onWorkspaceSelected }
     const content = nativeRenderer === undefined
       ? renderFactorySlot('conversation.content', contentProps,
         view === 'trajectory' ? { slots: { views: TrajectoryView } } : undefined)

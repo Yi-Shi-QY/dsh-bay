@@ -197,7 +197,7 @@ it('returns structured dispatch constraints and starts the highest-priority succ
   })
 })
 
-it('reviews Worker memory revisions and records ready reports in a silent scheduling turn', async () => {
+it('reviews Worker memory revisions quietly and relays the ready report to Bay Agent Main', async () => {
   const fixture = setup()
   const directory = new HostWorkbenchDirectory(join(fixture.profile, 'directory'), {
     create: async (folder: string) => ({ id: folder }),
@@ -236,6 +236,7 @@ it('reviews Worker memory revisions and records ready reports in a silent schedu
   expect(section.text()).toContain('Finding')
   expect(section.text()).toContain('candidate (unverified)')
   await worker.tools.get('bay_report').execute({ state: 'progress', summary: 'Collecting evidence' })
+  expect(fixture.agents.get(main)!.followup).not.toHaveBeenCalled()
   await worker.tools.get('bay_report').execute({ state: 'ready', summary: 'Research report ready' })
   await expect(worker.tools.get('bay_memory_write').execute({ entry: { ...candidate, expectedRevision: 1 } })).rejects.toThrow('no longer current')
   const reply = (name: string, args: unknown) => async function* () {
@@ -254,7 +255,13 @@ it('reviews Worker memory revisions and records ready reports in a silent schedu
   expect(host.memory!.read('a', candidate.id).entry).toMatchObject({ revision: 2, verification: 'verified', projectId: project.projectId })
   expect(host.memory!.read('a', 'unconfirmed').entry).toMatchObject({ revision: 2, verification: 'needs-revalidation' })
   expect(host.memory!.read('a', candidate.id, 1).entry.verification).toBe('candidate')
-  expect(fixture.agents.get(main)!.followup).not.toHaveBeenCalled()
+  const mainAgent = fixture.agents.get(main)!
+  expect(mainAgent.followup).toHaveBeenCalledTimes(1)
+  expect(mainAgent.inbox.nextTurn[0]).toMatchObject({
+    id: 'bay-agent:report:' + assignment.assignmentId,
+    source: { kind: 'bay-agent', form: 'relay' },
+    content: [{ type: 'text', text: expect.stringContaining('Research report ready') }],
+  })
   const agent = fixture.agents.get(main)!
   const reviewMemory = agent.tools.get('workbench_bay_write_memory')
   const execution = { signal: new AbortController().signal, agent }
@@ -263,6 +270,33 @@ it('reviews Worker memory revisions and records ready reports in a silent schedu
   await expect(reviewMemory.execute({ ...review, requestId: 'different-review' }, execution)).resolves.toEqual({ result: { status: 'conflict', actualRevision: 2 } })
   await expect(reviewMemory.execute({ ...review, expectedRevision: undefined }, execution)).rejects.toThrow('expectedRevision')
   expect(host.memory!.read('a', candidate.id).entry.source).toEqual(candidate.source)
+})
+
+it('retries a failed ready relay after restart without re-sending it once delivered', async () => {
+  const fixture = setup(), host = fixture.create(), main = await host.ensure('a')
+  const work = await host.request({ workbenchId: 'a', action: 'create', input: { areaId: 'area-a', objective: 'Prepare delivery', workspaceId: 'workspace-a', agentPreset: 'creator' } })
+  const assignment = work.snapshot.assignments[0]!
+  const worker = fixture.agents.get(assignment.workerSessionId!)!
+  const mainAgent = fixture.agents.get(main)!
+  mainAgent.followup.mockImplementationOnce(() => { throw new Error('Relay temporarily unavailable') })
+  await worker.tools.get('bay_report').execute({ state: 'ready', summary: 'Delivery ready' })
+  const store = createBayAgentStore(fixture.profile)
+  await vi.waitFor(() => expect(store.relayState('a', assignment.assignmentId)).toMatchObject({ status: 'pending', attempts: 1 }), { timeout: 6000 })
+  host.dispose()
+
+  const restored = fixture.create()
+  expect(await restored.ensure('a')).toBe(main)
+  await vi.waitFor(() => expect(store.relayState('a', assignment.assignmentId)).toMatchObject({ status: 'sent', attempts: 2 }), { timeout: 7000 })
+  expect(mainAgent.inbox.nextTurn).toHaveLength(1)
+  expect(mainAgent.inbox.nextTurn[0].content[0].text).toContain('Delivery ready')
+  restored.dispose()
+
+  const restarted = fixture.create()
+  const ensure = vi.spyOn(restarted, 'ensure')
+  await vi.waitFor(() => expect(ensure).toHaveBeenCalledWith('a'), { timeout: 6000 })
+  await ensure.mock.results[0]!.value
+  expect(mainAgent.inbox.nextTurn).toHaveLength(1)
+  expect(store.relayState('a', assignment.assignmentId)).toMatchObject({ status: 'sent', attempts: 2 })
 })
 
 it('generates a draft from a real Cordis plugin context with a separately provided LLM service', async () => {

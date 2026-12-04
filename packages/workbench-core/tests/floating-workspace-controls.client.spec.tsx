@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ReactNode, Ref } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { BayAgentToolbarButton, WorkbenchFloatingWorkspace } from '../src/foundation/WorkbenchFloatingWorkspace.tsx'
+import { FloatingWorkspaceToolbarButton, WorkbenchFloatingWorkspace } from '../src/foundation/WorkbenchFloatingWorkspace.tsx'
 import { createFloatingWorkspaceRuntime, floatingInstanceKey } from '../src/client/floating-workspace-runtime.ts'
 import { registerWorkbenchNativeTabTitle } from '../src/client/native-tab-title-registry.tsx'
 import { defaultLayout } from '../src/foundation/model.ts'
@@ -11,7 +11,12 @@ import { SidebarRightTabRegistry } from '@deepseek-ai/dsh-client-ui-sidebar-righ
 import { readWorkbenchSidebarCatalog } from '../src/client/sidebar-compatibility.ts'
 import type { WorkbenchEditorCatalogRow } from '../src/foundation/catalog.ts'
 
-vi.mock('../src/foundation/WorkbenchFrame.tsx', () => ({ MemoizedEditor: () => null, WorkbenchFloatingMenu: () => null, PendingSessionBindingPicker: () => null }))
+vi.mock('../src/foundation/WorkbenchFrame.tsx', () => ({
+  MemoizedEditor: () => null,
+  WorkbenchFloatingMenu: ({ label, children, surfaceRef }: { label: string; children: ReactNode; surfaceRef: Ref<HTMLDivElement> }) =>
+    <div role="menu" aria-label={label} ref={surfaceRef}>{children}</div>,
+  PendingSessionBindingPicker: () => null,
+}))
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 function setup(bayAgent?: ComponentProps<typeof WorkbenchFloatingWorkspace>['bayAgent'], conversationStatus?: ConversationTabStatusSource,
@@ -315,6 +320,40 @@ it('keeps Bay Agent in the existing floating workspace with no binding, close or
   expect(pin).not.toHaveBeenCalled()
 })
 
+it('collapses the Bay Agent work item sidebar without reopening the conversation', async () => {
+  const snapshot = { workbenchId: 'one', bayAgentSessionId: 'main-one', areas: [], workItems: [], assignments: [], attention: [] }
+  const ensureMainSession = vi.fn(async () => 'main-one')
+  const controller = { subscribe: () => () => {}, getSnapshot: () => snapshot, ensureMainSession } as unknown as NonNullable<ComponentProps<typeof WorkbenchFloatingWorkspace>['bayAgent']>
+  const { runtime, canvas } = setup(controller)
+  const launch = screen.getByRole('button', { name: '唤出 Bay Agent' })
+  expect(launch.querySelector('[data-workbench-logo]')).not.toBeNull()
+  fireEvent.click(launch)
+
+  const toggle = await screen.findByRole('button', { name: '收起工作项侧栏' })
+  const sidebar = screen.getByRole('complementary', { name: 'Bay Agent 工作项' })
+  const editor = canvas.querySelector('[data-workbench-retained-target="bay-agent-main"]')
+  expect(editor).not.toBeNull()
+  expect(toggle.getAttribute('aria-controls')).toBe(sidebar.id)
+  expect(screen.getByRole('tab', { name: /Bay Agent/ }).querySelector('[data-workbench-logo]')).not.toBeNull()
+
+  toggle.focus()
+  fireEvent.click(toggle)
+  expect(runtime.workspace('one').bayAgentSidebarCollapsed).toBe(true)
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  expect(toggle).toBe(screen.getByRole('button', { name: '展开工作项侧栏' }))
+  expect(document.activeElement).toBe(toggle)
+  expect(sidebar.hidden).toBe(true)
+  expect(runtime.workspace('one').activeId).toBe('bay-agent-main')
+
+  fireEvent.click(screen.getByRole('tab', { name: '内页二' }))
+  expect(screen.queryByRole('button', { name: '展开工作项侧栏' })).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: /Bay Agent/ }))
+  fireEvent.click(screen.getByRole('button', { name: '展开工作项侧栏' }))
+  expect(sidebar.hidden).toBe(false)
+  expect(canvas.querySelector('[data-workbench-retained-target="bay-agent-main"]')).toBe(editor)
+  expect(ensureMainSession).toHaveBeenCalledTimes(1)
+})
+
 it.each([true, false])('toggles the persistent Bay Agent tab without collapsing the floating workspace (other tabs: %s)', async hasOtherTabs => {
   const snapshot = { workbenchId: 'one', bayAgentSessionId: 'main-one', areas: [], workItems: [], assignments: [], attention: [] }
   const ensureMainSession = vi.fn(async () => 'main-one')
@@ -358,15 +397,27 @@ it('shows recoverable Main creation errors without replacing the floating worksp
   expect(screen.queryByRole('status')).toBeNull()
 })
 
-it('opens the existing Bay Agent conversation directly from the toolbar', async () => {
+it('opens Bay Agent and keeps floating workspace controls in the same toolbar entry', async () => {
   const snapshot = { workbenchId: 'one', areas: [], workItems: [], assignments: [], attention: [] }
   const ensureMainSession = vi.fn(async () => 'main-one')
   const controller = { subscribe: () => () => {}, getSnapshot: () => snapshot, ensureMainSession } as unknown as NonNullable<ComponentProps<typeof WorkbenchFloatingWorkspace>['bayAgent']>
-  const { runtime } = setup(controller)
-  act(() => runtime.patch('one', { expanded: false }))
-  render(<BayAgentToolbarButton runtime={runtime} controller={controller} workbenchId="one" workspaces={[]}
+  const { runtime, canvas } = setup(controller)
+  act(() => runtime.patch('one', { activeId: 'second', expanded: false }))
+  render(<FloatingWorkspaceToolbarButton runtime={runtime} bayAgent={controller} workbenchId="one" canvasRef={{ current: canvas }} workspaces={[]}
     className={undefined} disabled={false} attention={2} />)
   const launcher = screen.getByRole('button', { name: '打开 Bay Agent，2 项待处理' })
+  expect(launcher.querySelector('[data-workbench-logo]')).not.toBeNull()
+  expect(screen.queryByRole('button', { name: '浮动工作区' })).toBeNull()
+  fireEvent.keyDown(launcher, { key: 'F10', shiftKey: true })
+  fireEvent.click(screen.getByRole('menuitem', { name: '打开浮动工作区' }))
+  expect(runtime.workspace('one')).toMatchObject({ activeId: 'second', expanded: true })
+  expect(ensureMainSession).not.toHaveBeenCalled()
+
+  fireEvent.contextMenu(launcher)
+  fireEvent.click(screen.getByRole('menuitem', { name: '重置位置' }))
+  expect(runtime.workspace('one')).toMatchObject({ activeId: 'second', maximized: false, rect: expect.any(Object) })
+  expect(screen.queryByRole('menu', { name: '浮动工作区' })).toBeNull()
+
   fireEvent.click(launcher)
   await waitFor(() => expect(runtime.find('bay-agent-main', 'one')?.tab.sessionId).toBe('main-one'))
   expect(runtime.workspace('one')).toMatchObject({ activeId: 'bay-agent-main', expanded: true })
@@ -390,4 +441,28 @@ it('discards a Bay Agent open that finishes after switching workbenches', async 
   expect(runtime.find('bay-agent-main', 'one')).toBeUndefined()
   expect(runtime.find('bay-agent-main', 'two')).toBeUndefined()
   expect(runtime.workspace('one').bayAgentOpening).toBe(false)
+})
+
+it('auto-opens only for the matching Workbench and stays minimized through task updates', async () => {
+  let snapshot = { workbenchId: 'other', bayAgentMode: true, areas: [], workItems: [], assignments: [], attention: [] }
+  const listeners = new Set<() => void>()
+  const ensureMainSession = vi.fn(async () => 'main-one')
+  const controller = {
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    getSnapshot: () => snapshot, ensureMainSession,
+  } as unknown as NonNullable<ComponentProps<typeof WorkbenchFloatingWorkspace>['bayAgent']>
+  const { runtime } = setup(controller)
+  expect(ensureMainSession).not.toHaveBeenCalled()
+
+  const publish = (workbenchId: string) => act(() => {
+    snapshot = { ...snapshot, workbenchId }
+    for (const listener of listeners) listener()
+  })
+  publish('one')
+  await screen.findByRole('tab', { name: /Bay Agent/ })
+  expect(ensureMainSession).toHaveBeenCalledExactlyOnceWith('one')
+  fireEvent.click(screen.getByRole('button', { name: '最小化浮动工作区' }))
+  for (let index = 0; index < 60; index++) publish('one')
+  expect(runtime.workspace('one').expanded).toBe(false)
+  expect(ensureMainSession).toHaveBeenCalledTimes(1)
 })

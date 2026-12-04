@@ -224,6 +224,29 @@
   flex-direction: column;
 }
 
+.agentSidebar[hidden] {
+  display: none;
+}
+
+.agentSidebarToggle {
+  display: grid;
+  flex: 0 0 24px;
+  place-items: center;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.agentSidebarToggle:hover,
+.agentSidebarToggle:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover, #8882);
+  color: var(--dsw-alias-label-primary, CanvasText);
+}
+
 .empty {
   height: 100%;
   display: flex;

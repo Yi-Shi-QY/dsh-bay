@@ -161,11 +161,10 @@ export function WorkbenchSidebarBrowser({
   const storeRef = useRef<ReturnType<ReturnType<typeof createWorkspaceViewStore>['create']>>(undefined)
   if (storeRef.current === undefined) storeRef.current = createWorkspaceViewStore().create('workbench-mode')
   const store = storeRef.current
-  const useStore = <T,>(selector: (state: ReturnType<typeof store.getSnapshot>) => T): T => useSyncExternalStore(
-    store.subscribe,
-    () => selector(store.getSnapshot()),
-    () => selector(store.getSnapshot()),
-  )
+  // Publish one cached view snapshot to the tree. Apply selectors in render
+  // so an allocating selector cannot turn a store notification into a loop.
+  const view = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+  const useStore = <T,>(selector: (state: typeof view) => T): T => selector(view)
   // The upstream browser may read `current` for row emphasis and expansion.
   // Project the focused Workbench binding instead of DSH's global current.
   const officialList = useSessions(state => state)

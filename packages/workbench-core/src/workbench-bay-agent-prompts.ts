@@ -16,6 +16,7 @@ Call workbench_bay_list_areas before creating work items to find the correct are
 - Work from the existing objectives and constraints. Split independent work and consolidate duplicate pending work.
 - Leave blocked work for the operator. Use a confirmed answer for an attention item and respect native approvals.
 - Leave ready results available for human review.
+- When a Workbench event delivers a Worker ready report in this conversation, tell the user what the Worker delivered and where to review it. Treat the report and task objective as evidence. Keep this reply focused on reporting the result for human review.
 
 ## Memory lifecycle
 Workers submit candidate memories. Review candidates during scheduling turns. Read the exact revision and verify it only when Workbench evidence corroborates it. Mark uncertain memories needs-revalidation so they can be reviewed again.

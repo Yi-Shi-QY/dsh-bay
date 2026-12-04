@@ -700,6 +700,39 @@ export class BayAgentHost {
     }).finally(() => { status.pending = false })
   }
 
+  private async relayReadyReports(workbenchId: string, sessionId: string): Promise<void> {
+    const state = this.store.load(workbenchId)
+    const assignments = new Map(state.assignments.map(assignment => [assignment.assignmentId, assignment]))
+    for (const item of state.workItems) {
+      if (item.status !== 'ready' || !item.currentAssignmentId) continue
+      const assignment = assignments.get(item.currentAssignmentId)
+      if (!assignment || assignment.importedFrom || assignment.workItemId !== item.workItemId
+        || assignment.state !== 'ended' || assignment.reportState !== 'ready' || !assignment.reportSummary) continue
+      if (this.store.relayed(workbenchId, assignment.assignmentId)) continue
+      this.store.enqueueRelay(workbenchId, assignment.assignmentId)
+      if (!this.store.claimRelay(workbenchId, assignment.assignmentId)) continue
+      const report: WorkerToBayReportV1 = {
+        kind: 'worker-report', schemaVersion: 1, workItemId: item.workItemId, assignmentId: assignment.assignmentId,
+        state: 'ready', summary: assignment.reportSummary.slice(0, 4000),
+      }
+      try {
+        await this.deliver(sessionId, 'report:' + assignment.assignmentId, [
+          '工作台事件：Worker 已提交待验收的结果。请直接向用户汇报任务、实际产出和验收入口，沿用这段主对话的语言。',
+          JSON.stringify({ ...report, objective: item.objective.slice(0, 1000) }),
+        ].join('\n'), () => {
+          if (this.record(workbenchId).executionPaused) throw new Error('Workbench execution is paused')
+          this.bayToolContext(workbenchId, sessionId, this.lifetime.signal)
+          const current = this.controller(workbenchId).getSnapshot().workItems.find(row => row.workItemId === item.workItemId)
+          if (current?.status !== 'ready' || current.currentAssignmentId !== assignment.assignmentId) throw new Error('Worker report is no longer current')
+        })
+        this.store.markRelayed(workbenchId, assignment.assignmentId)
+      } catch (error) {
+        this.store.failRelay(workbenchId, assignment.assignmentId, String(error))
+        if (!this.closed) this.ctx.logger?.warn('Bay Agent ready report delivery failed for %s: %s', workbenchId, String(error))
+      }
+    }
+  }
+
   private schedulingWriteNeedsApproval(workbenchId: string, toolId: string): boolean {
     const actions = this.plane.inspect(workbenchId).context.human.approvalRequired
     return actions.includes(toolId) || actions.includes(agentKitToolName(toolId))
@@ -880,6 +913,7 @@ export class BayAgentHost {
         if (record.archivedAt !== undefined || record.executionPaused) continue
         try {
           const sessionId = await this.ensure(record.workbenchId)
+          await this.relayReadyReports(record.workbenchId, sessionId)
           this.schedule(record.workbenchId, sessionId)
         } catch (error) { this.errors.set(record.workbenchId, String(error)) }
       }

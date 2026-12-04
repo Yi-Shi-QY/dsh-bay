@@ -6,7 +6,7 @@ import { workbenchAccess } from '../client/workbench-access.ts'
 import { RetainedEditorTarget, useFloatingWorkspace, FloatingWorkspaceUnread } from './FloatingWorkspaceContext.tsx'
 import type { FloatingWorkspaceRuntime } from '../client/floating-workspace-runtime.ts'
 import { floatingInstanceKey } from '../client/floating-workspace-runtime.ts'
-import { WorkbenchFloatingWorkspace, FloatingWorkspaceToolbarButton, BayAgentToolbarButton } from './WorkbenchFloatingWorkspace.tsx'
+import { WorkbenchFloatingWorkspace, FloatingWorkspaceToolbarButton } from './WorkbenchFloatingWorkspace.tsx'
 import { WorkbenchEmptyArea } from './WorkbenchEmptyArea.tsx'
 import { WorkbenchPageLoading } from './WorkbenchPageLoading.tsx'
 import { WorkbenchEditorPicker } from './WorkbenchEditorPicker.tsx'
@@ -3062,12 +3062,12 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
                 aria-atomic="true"
                 data-state={saveState}
               >{saveLabel}</span>
-              {props.floatingRuntime && props.bayAgent && selectedWorkbenchId ? <BayAgentToolbarButton
-                runtime={props.floatingRuntime} controller={props.bayAgent} workbenchId={selectedWorkbenchId}
-                workspaces={workspaces} className={`${css.browserWorkspaceIconButton} ${css.bayAgentButton}`}
+              {props.floatingRuntime && selectedWorkbenchId ? <FloatingWorkspaceToolbarButton
+                runtime={props.floatingRuntime} workbenchId={selectedWorkbenchId} canvasRef={resizeCanvasRef}
+                bayAgent={props.bayAgent} workspaces={workspaces}
+                className={props.bayAgent ? `${css.browserWorkspaceIconButton} ${css.bayAgentButton}` : css.browserWorkspaceIconButton}
                 disabled={browserOpening || frameTransition !== undefined}
                 attention={bayAgentSnapshot?.workbenchId === selectedWorkbenchId ? bayAgentSnapshot.attention.filter(row => row.status === 'open').length : 0} /> : null}
-              {props.floatingRuntime && selectedWorkbenchId ? <FloatingWorkspaceToolbarButton runtime={props.floatingRuntime} workbenchId={selectedWorkbenchId} canvasRef={resizeCanvasRef} className={css.browserWorkspaceIconButton} disabled={browserOpening} /> : null}
               {workbenchDirectory.setLayoutLocked === undefined ? null : <button
                 type="button"
                 className={css.browserWorkspaceIconButton}
@@ -3496,11 +3496,11 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
               aria-label={t('home.workbenchSettings')}
               title={t('home.workbenchSettings')}
             >{t('shell.settings')}</button> : null}
-            {props.floatingRuntime && props.bayAgent && selectedWorkbenchId && surfaceView === 'workbench' ? <BayAgentToolbarButton
-              runtime={props.floatingRuntime} controller={props.bayAgent} workbenchId={selectedWorkbenchId}
-              workspaces={workspaces} className={css.bayAgentButton} disabled={activeBrowserOwned || browserOpening || frameTransition !== undefined}
+            {props.floatingRuntime && selectedWorkbenchId && surfaceView === 'workbench' ? <FloatingWorkspaceToolbarButton
+              runtime={props.floatingRuntime} workbenchId={selectedWorkbenchId} canvasRef={resizeCanvasRef}
+              bayAgent={props.bayAgent} workspaces={workspaces} className={props.bayAgent ? css.bayAgentButton : css.workbenchSettingsButton}
+              disabled={activeBrowserOwned || browserOpening || frameTransition !== undefined}
               attention={bayAgentSnapshot?.workbenchId === selectedWorkbenchId ? bayAgentSnapshot.attention.filter(row => row.status === 'open').length : 0} /> : null}
-            {props.floatingRuntime && selectedWorkbenchId && surfaceView === 'workbench' ? <FloatingWorkspaceToolbarButton runtime={props.floatingRuntime} workbenchId={selectedWorkbenchId} canvasRef={resizeCanvasRef} className={css.workbenchSettingsButton} disabled={activeBrowserOwned} /> : null}
             {projectNeutral && desktopControls !== undefined ? <button
               type="button"
               className={css.workbenchSettingsButton}

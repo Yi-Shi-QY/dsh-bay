@@ -932,6 +932,9 @@
 
 .workspaceActions .bayAgentButton,
 .browserWorkspaceBar .browserWorkspaceIconButton.bayAgentButton {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
   width: auto;
   padding: 0 8px;
   gap: 5px;
