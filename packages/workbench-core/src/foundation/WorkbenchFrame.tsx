@@ -1,7 +1,6 @@
 import { WorkbenchProjectOverview } from './WorkbenchProjectOverview.tsx'
 import { WorkbenchBrowserFolderButton } from './WorkbenchBrowserFolderButton.tsx'
 import { connectSharedFloatingWorkspace } from '../client/shared-floating-workspace.ts'
-import { WorkbenchImportDirectoryRequests } from './WorkbenchCompletePackagePanel.tsx'
 import { WorkbenchCollaborationApprovals, WorkbenchShareGrantControls } from './WorkbenchSharePermissions.tsx'
 import { workbenchAccess } from '../client/workbench-access.ts'
 import { RetainedEditorTarget, useFloatingWorkspace, FloatingWorkspaceUnread } from './FloatingWorkspaceContext.tsx'
@@ -170,11 +169,12 @@ import {
 import css from './WorkbenchFrame.module.css'
 import { WorkbenchBrowserAction } from './WorkbenchBrowserAction.tsx'
 import { DetachPageIcon, ImportWorkbenchIcon, ProjectOverviewIcon, ReturnToDesktopIcon } from './WorkbenchActionIcons.tsx'
-import { createPendingSessionTab, editorsAvailableForWorkbenchContext, prepareFloatingTabForArea, selectableWorkbenchEditors } from './editor-selection.ts'
+import { createPendingSessionTab, editorsAvailableForWorkbenchContext, prepareFloatingTabForArea, selectableWorkbenchEditors, workbenchNativeNavigationState } from './editor-selection.ts'
 import type { WorkbenchRuntimeMetricsSinkV1 } from './workbench-runtime-metrics.ts'
 import { WorkbenchBrowserControlPage } from './WorkbenchBrowserControlPage.tsx'
 import { closeWorkbenchNative } from '../client/native-sidebar-area-editor.tsx'
 import { workbenchNativeSidebarForKind, workbenchNativeSidebarForResourceAddress } from '../client/native-sidebar-registry.ts'
+import { findWorkbenchSidebarRevealTab, getWorkbenchSidebarProjection, inspectorSidebarId, matchesSidebarImplementation, nativeSidebarRevealState, sidebarImplementationState } from '../client/sidebar-compatibility.ts'
 import {
   routeWorkbenchConversationResource, workbenchConversationResourceType, workbenchResourceMatchesSession,
   type WorkbenchResourceRouteResult, type WorkbenchResourceSourceV1,
@@ -184,10 +184,7 @@ import {
   normalizeWorkbenchConversationInteractionPolicy, workbenchTabFontSizePx,
   type WorkbenchConversationInteractionPolicyV1,
 } from '../workbench-interaction-policy.ts'
-import {
-  getWorkbenchNativeTabTitle,
-  subscribeWorkbenchNativeTabTitles,
-} from '../client/native-tab-title-registry.tsx'
+import { WorkbenchNativeTabLabel } from '../client/native-tab-title-registry.tsx'
 import {
   normalizeWorkbenchWindowSnapshot,
   unsupportedWorkbenchWindowController,
@@ -365,8 +362,8 @@ export function WorkbenchFloatingMenu({
 }: {
   kind: 'editor' | 'area' | 'binding'
   ownerId: string
-  anchorRef: RefObject<HTMLElement>
-  surfaceRef: RefObject<HTMLDivElement>
+  anchorRef: RefObject<HTMLElement | null>
+  surfaceRef: RefObject<HTMLDivElement | null>
   side: FloatingMenuSide
   align?: 'start' | 'end'
   className: string | undefined
@@ -453,15 +450,16 @@ export function WorkbenchFloatingMenu({
 }
 
 function WorkbenchFloatingInfo({
-  anchorRef, id, ownerId, side, open, icon, iconSvg, title, detail, tabs, onExpand, onActivate, onPointerEnter, onPointerLeave,
+  anchorRef, id, ownerId, side, open, icon, iconSvg, nativeIcon, title, detail, tabs, onExpand, onActivate, onPointerEnter, onPointerLeave,
 }: {
-  anchorRef: RefObject<HTMLElement>
+  anchorRef: RefObject<HTMLElement | null>
   id: string
   ownerId: string
   side: FloatingMenuSide
   open: boolean
   icon: string
   iconSvg?: WorkbenchEditorSvgIconV1 | undefined
+  nativeIcon?: WorkbenchAreaTabSummary['nativeIcon']
   title: string
   detail: string
   tabs?: readonly WorkbenchAreaTabSummary[]
@@ -542,7 +540,7 @@ function WorkbenchFloatingInfo({
       onPointerLeave={onPointerLeave}
     >
       <span className={css.areaCollapseInfoIcon} data-editor-icon={icon} aria-hidden="true">
-        <EditorIcon name={icon} iconSvg={iconSvg} />
+        <EditorIcon name={icon} iconSvg={iconSvg} nativeIcon={nativeIcon} />
       </span>
       <span className={css.areaCollapseInfoCopy}>
         <strong>{title}</strong>
@@ -560,7 +558,7 @@ function WorkbenchFloatingInfo({
             onClick={() => onActivate?.(tab.id)}
           >
             <WorkbenchTabStatus summary={tab} />
-            <span className={css.areaCollapseInfoTabIcon} data-editor-icon={tab.icon}><EditorIcon name={tab.icon} iconSvg={tab.iconSvg} /></span>
+            <span className={css.areaCollapseInfoTabIcon} data-editor-icon={tab.icon}><EditorIcon name={tab.icon} iconSvg={tab.iconSvg} nativeIcon={tab.nativeIcon} /></span>
             <span className={css.areaCollapseInfoTabTitle}>{tab.title}{tab.information?.detail ? <small>{tab.information.detail}</small> : null}</span>
             <small>{tab.statusLabel}</small>
           </button></WorkbenchTabTooltip>)}
@@ -623,6 +621,8 @@ function nativeTabState(kind: string, options: Record<string, unknown> | undefin
   return {
     ...(contentId === undefined ? {} : { nativeContentId: contentId }),
     ...(isJsonValue(params) ? { nativeParams: params } : {}),
+    ...workbenchNativeNavigationState(kind, params),
+    ...(typeof options?.sidebarEntryId === 'string' ? { sidebarEntryId: options.sidebarEntryId } : {}),
     ...(typeof options?.resourceAddress === 'string' && options.resourceAddress.length > 0
       ? { resourceAddress: options.resourceAddress }
       : {}),
@@ -1042,7 +1042,7 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
         .flatMap(owners) ?? []),
     ])
   }, [bayAgentSnapshot, workbenchDirectory, workbenchDirectorySnapshot])
-  const selectionTraceRef = useRef<WorkbenchSelectionTrace>()
+  const selectionTraceRef = useRef<WorkbenchSelectionTrace>(undefined)
   const subscribeWorkbenchWindows = useCallback(
     (listener: () => void) => windowController.subscribe(listener), [windowController],
   )
@@ -1148,7 +1148,7 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
   const placementRepositoryRef = useRef<{
     workbenchId: string
     repository: WorkbenchRepository
-  }>()
+  }>(undefined)
   if (placementRepositoryRef.current?.workbenchId !== placementWorkbenchId) {
     placementRepositoryRef.current = {
       workbenchId: placementWorkbenchId,
@@ -1200,10 +1200,10 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
   const [workbenchRenaming, setWorkbenchRenaming] = useState(false)
   const createWorkbenchButtonRef = useRef<HTMLButtonElement>(null)
   const workbenchMenuRef = useRef<HTMLDivElement>(null)
-  const workbenchMenuAnchorRef = useRef<HTMLButtonElement>()
+  const workbenchMenuAnchorRef = useRef<HTMLButtonElement>(undefined)
   const toolGatewayReturnFocusRef = useRef<HTMLElement | null>(null)
   const suppressWorkbenchClickRef = useRef(false)
-  const templateReturnFocusRef = useRef<HTMLElement>()
+  const templateReturnFocusRef = useRef<HTMLElement>(undefined)
   const templateNameId = useId()
   const [conflict, setConflict] = useState<ConflictState>()
   const [stateDiagnostic, setStateDiagnostic] = useState<string>()
@@ -1242,28 +1242,28 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
   const accountRef = useRef(account)
   const collapseScopeRef = useRef(`${account}|${placementWorkbenchId}`)
   const pendingRef = useRef(pending)
-  const saveTimerRef = useRef<number>()
-  const saveInFlightRef = useRef<Promise<void>>()
+  const saveTimerRef = useRef<number>(undefined)
+  const saveInFlightRef = useRef<Promise<void>>(undefined)
   const savePausedRef = useRef(false)
-  const saveRetryTimerRef = useRef<number>()
+  const saveRetryTimerRef = useRef<number>(undefined)
   const saveRetryAttemptRef = useRef(0)
-  const flushInFlightRef = useRef<Promise<boolean>>()
+  const flushInFlightRef = useRef<Promise<boolean>>(undefined)
   const lastSavedRef = useRef(layout)
   // Fence only revisions committed by this mounted Frame. The Settings scope
   // may hydrate its real value after first exposing a default snapshot with
   // the same revision, and that same-revision hydration must remain visible.
-  const lastSavedRevisionRef = useRef<number>()
-  const sharedLayoutAppliedRef = useRef<string>()
+  const lastSavedRevisionRef = useRef<number>(undefined)
+  const sharedLayoutAppliedRef = useRef<string>(undefined)
   const sharedLayoutFlightRef = useRef(false)
-  const sharedLayoutRatioSplitRef = useRef<string>()
-  const publishedFocusRef = useRef<string>()
+  const sharedLayoutRatioSplitRef = useRef<string>(undefined)
+  const publishedFocusRef = useRef<string>(undefined)
   const conflictRef = useRef(conflict)
   const invalidLayoutRef = useRef(invalidLayout)
   const deferredOpenRef = useRef<{
     account: WorkspaceAccountKey
     target: SessionBindingV1
     disposition: 'reuse' | 'new' | 'duplicate'
-  }>()
+  }>(undefined)
   const navigationReservationsRef = useRef(new Map<string, {
     holder: { workbenchId: string; repository: WorkbenchRepository }
     claim: ReturnType<WorkbenchRepository['claimArea']>
@@ -1473,7 +1473,7 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
     return () => { window.removeEventListener('resize', onResize) }
   }, [])
 
-  const originalDocumentTitleRef = useRef<string>()
+  const originalDocumentTitleRef = useRef<string>(undefined)
   useEffect(() => {
     if (isBrowserSurface !== true) return
     originalDocumentTitleRef.current = document.title
@@ -3042,7 +3042,6 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
         })}
       </aside> : null}
       <main className={css.workspaceShell} data-workbench-workspace data-workbench-browser-view={isBrowserSurface || undefined}>
-        {isBrowserSurface !== true && workbenchDirectory.pickParentDirectory ? <WorkbenchImportDirectoryRequests pickParentDirectory={workbenchDirectory.pickParentDirectory} /> : null}
         {selectedWorkbenchId && !activeBrowserOwned ? <WorkbenchCollaborationApprovals workbenchId={selectedWorkbenchId} /> : null}
 
         {isBrowserSurface === true ? (
@@ -3063,7 +3062,12 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
                 aria-atomic="true"
                 data-state={saveState}
               >{saveLabel}</span>
-              {props.floatingRuntime && selectedWorkbenchId ? <FloatingWorkspaceToolbarButton runtime={props.floatingRuntime} workbenchId={selectedWorkbenchId} canvasRef={resizeCanvasRef} className={css.browserWorkspaceIconButton} disabled={browserOpening} /> : null}
+              {props.floatingRuntime && selectedWorkbenchId ? <FloatingWorkspaceToolbarButton
+                runtime={props.floatingRuntime} workbenchId={selectedWorkbenchId} canvasRef={resizeCanvasRef}
+                bayAgent={props.bayAgent} workspaces={workspaces}
+                className={props.bayAgent ? `${css.browserWorkspaceIconButton} ${css.bayAgentButton}` : css.browserWorkspaceIconButton}
+                disabled={browserOpening || frameTransition !== undefined}
+                attention={bayAgentSnapshot?.workbenchId === selectedWorkbenchId ? bayAgentSnapshot.attention.filter(row => row.status === 'open').length : 0} /> : null}
               {workbenchDirectory.setLayoutLocked === undefined ? null : <button
                 type="button"
                 className={css.browserWorkspaceIconButton}
@@ -3492,7 +3496,11 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
               aria-label={t('home.workbenchSettings')}
               title={t('home.workbenchSettings')}
             >{t('shell.settings')}</button> : null}
-            {props.floatingRuntime && selectedWorkbenchId && surfaceView === 'workbench' ? <FloatingWorkspaceToolbarButton runtime={props.floatingRuntime} workbenchId={selectedWorkbenchId} canvasRef={resizeCanvasRef} className={css.workbenchSettingsButton} disabled={activeBrowserOwned} /> : null}
+            {props.floatingRuntime && selectedWorkbenchId && surfaceView === 'workbench' ? <FloatingWorkspaceToolbarButton
+              runtime={props.floatingRuntime} workbenchId={selectedWorkbenchId} canvasRef={resizeCanvasRef}
+              bayAgent={props.bayAgent} workspaces={workspaces} className={props.bayAgent ? css.bayAgentButton : css.workbenchSettingsButton}
+              disabled={activeBrowserOwned || browserOpening || frameTransition !== undefined}
+              attention={bayAgentSnapshot?.workbenchId === selectedWorkbenchId ? bayAgentSnapshot.attention.filter(row => row.status === 'open').length : 0} /> : null}
             {projectNeutral && desktopControls !== undefined ? <button
               type="button"
               className={css.workbenchSettingsButton}
@@ -3531,7 +3539,7 @@ export function WorkbenchFrame(props: WorkbenchFrameProps) {
           data-workbench-scale-mode={collaborationSnapshot?.sharedCanvas.viewport.scaleMode}
           data-layout-locked={layoutLocked ? 'true' : undefined}
           data-session-accent-frames={props.showSessionAccentFrames === false ? 'hidden' : undefined}
-          {...(frameTransition !== undefined || browserOpening || (browserActionPhase !== undefined && browserActionPhase !== 'reclaiming') ? { inert: '' } : {})}
+          {...(frameTransition !== undefined || browserOpening || (browserActionPhase !== undefined && browserActionPhase !== 'reclaiming') ? { inert: true } : {})}
         >
           {props.floatingRuntime && selectedWorkbenchId ? <WorkbenchFloatingWorkspace
             runtime={props.floatingRuntime} workbenchId={selectedWorkbenchId} canvasRef={resizeCanvasRef}
@@ -3864,7 +3872,7 @@ interface LayoutViewProps {
   layoutLocked: boolean
   layoutActionsEnabled: boolean
   resizeEnabled: boolean
-  resizeCanvasRef: RefObject<HTMLDivElement>
+  resizeCanvasRef: RefObject<HTMLDivElement | null>
   toggleAreaCollapsed: (groupId: string) => void
   summary?: boolean
   collapseEdgeOverride?: CollapseEdge
@@ -4015,8 +4023,8 @@ function splitTrackStyle(axis: SplitNode['axis'], tracks: string): CSSProperties
 }
 
 interface SplitResizeControllerOptions {
-  root: RefObject<HTMLDivElement>
-  canvas: RefObject<HTMLDivElement>
+  root: RefObject<HTMLDivElement | null>
+  canvas: RefObject<HTMLDivElement | null>
   splitId: string
   axis: SplitNode['axis']
   persistedRatio: number
@@ -4138,8 +4146,8 @@ function preserveSplitRatios(
 function useSplitResizeController(options: SplitResizeControllerOptions) {
   const optionsRef = useRef(options)
   optionsRef.current = options
-  const metaRef = useRef<SplitResizePointerMetaV1>()
-  const controllerRef = useRef<SplitResizeControllerV1>()
+  const metaRef = useRef<SplitResizePointerMetaV1>(undefined)
+  const controllerRef = useRef<SplitResizeControllerV1>(undefined)
   if (controllerRef.current === undefined) {
     controllerRef.current = new SplitResizeControllerV1({
       readGeometry: () => {
@@ -4756,7 +4764,7 @@ function SeparatorMenu({
   menuRef, split, document, x, y, targetGroupId, targetAvailable, columnEdge, rowEdge,
   layoutLocked, requestPlacement, commit, close,
 }: {
-  menuRef: RefObject<HTMLDivElement>
+  menuRef: RefObject<HTMLDivElement | null>
   split: SplitNode
   document: WorkbenchLayoutDocument
   x: number
@@ -5501,12 +5509,12 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
   const areaTabStripRef = useRef<HTMLDivElement>(null)
   const tabOverviewTriggerRef = useRef<HTMLButtonElement>(null)
   const tabOverviewSurfaceRef = useRef<HTMLDivElement>(null)
-  const collapsePreviewTimerRef = useRef<ReturnType<typeof globalThis.setTimeout>>()
-  const collapsePreviewHideTimerRef = useRef<ReturnType<typeof globalThis.setTimeout>>()
+  const collapsePreviewTimerRef = useRef<ReturnType<typeof globalThis.setTimeout>>(undefined)
+  const collapsePreviewHideTimerRef = useRef<ReturnType<typeof globalThis.setTimeout>>(undefined)
   const areaMenuTriggerRef = useRef<HTMLButtonElement>(null)
   const editorMenuSurfaceRef = useRef<HTMLDivElement>(null)
   const areaMenuSurfaceRef = useRef<HTMLDivElement>(null)
-  const gestureCleanupRef = useRef<(() => void)>()
+  const gestureCleanupRef = useRef<(() => void)>(undefined)
   const suppressAreaMenuClickRef = useRef(false)
   const [menu, setMenu] = useState<'editor' | 'area'>()
   const [editorMenuMode, setEditorMenuMode] = useState<'replace' | 'add'>('replace')
@@ -5761,6 +5769,7 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
     editor: import('./catalog.ts').WorkbenchEditorCatalogRow,
     initialState: JsonValue = {},
   ): TabDocument | undefined => {
+    initialState = sidebarImplementationState(editor, initialState)
     if (editor.scope === 'session') {
       if (targetBinding === undefined) return createPendingSessionTab(editor, nextId('tab'), group, tabsOf(document.root), initialState)
       return createSessionTab(nextId('tab'), editor.id, targetBinding, editor.label, initialState)
@@ -5776,6 +5785,7 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
     initialState: JsonValue = {},
   ): TabDocument | undefined => {
     if (active === undefined) return undefined
+    initialState = sidebarImplementationState(editor, initialState)
     if (editor.scope === 'session') {
       if (targetBinding === undefined) return createPendingSessionTab(editor, active.id, group, tabsOf(document.root), initialState)
       return createSessionTab(active.id, editor.id, targetBinding, editor.label, initialState)
@@ -5790,7 +5800,7 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
     editor: import('./catalog.ts').WorkbenchEditorCatalogRow,
   ) => {
     const tab = active && editor.scope === 'session'
-      ? createPendingSessionTab(editor, active.id, group, tabsOf(document.root))
+      ? createPendingSessionTab(editor, active.id, group, tabsOf(document.root), sidebarImplementationState(editor, {}))
       : makeReplacementTab(editor)
     if (tab !== undefined) {
       commit({ type: 'replace-tab', tabId: tab.id, tab })
@@ -5802,8 +5812,20 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
   const addEditor = (
     editor: import('./catalog.ts').WorkbenchEditorCatalogRow,
   ) => {
+    if (getWorkbenchSidebarProjection(editor)?.definition.id === inspectorSidebarId
+      && active?.editorId === 'workbench.conversation' && activeBinding !== undefined) {
+      const tabId = nextId('tab')
+      const state = sidebarImplementationState(editor, {
+        inspectorSource: { areaId: group.id, instanceId: active.id, bindingGeneration: active.bindingGeneration ?? 0 },
+      })
+      commit({ type: 'add-tab', groupId: group.id, tab: createSessionTab(tabId, editor.id, activeBinding, editor.label, state) })
+      commit({ type: 'activate', groupId: group.id, tabId: active.id })
+      commit({ type: 'move-tab', tabId, targetGroupId: group.id, edge: 'right', ids: { groupId: nextId('group'), splitId: nextId('split') } })
+      setMenu(undefined)
+      return
+    }
     const tab = editor.scope === 'session'
-      ? createPendingSessionTab(editor, nextId('tab'), group, tabsOf(document.root))
+      ? createPendingSessionTab(editor, nextId('tab'), group, tabsOf(document.root), sidebarImplementationState(editor, {}))
       : makeTab(editor)
     /* v8 ignore next -- makeTab is undefined only behind the disabled Session-editor action. */
     if (tab !== undefined) {
@@ -5812,6 +5834,10 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
     }
     setMenu(undefined)
   }
+
+  const projectConversationStart = project?.workspaceId
+    ? editors.find(editor => editor.id === 'workbench.conversation.start' && editor.scope === 'root')
+    : undefined
 
   const openNativeTab = (
     kind: string,
@@ -5832,8 +5858,9 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
       options = { ...(options ?? {}), ...(action.options ?? {}) }
     }
     const definition = workbenchNativeSidebarForKind(kind)
-    const editorId = definition?.editorId ?? (typeof options?.editorId === 'string' ? options.editorId : undefined)
-    if (definition === undefined && editorId !== undefined) {
+    const projected = editors.find(row => getWorkbenchSidebarProjection(row)?.definition.kind === kind)
+    const editorId = projected?.id ?? definition?.editorId ?? (typeof options?.editorId === 'string' ? options.editorId : undefined)
+    if (projected !== undefined || definition === undefined && editorId !== undefined) {
       // Extension declarations use their editorId directly. Their renderer is
       // registered through the Workbench editor slot and does not need a DSH
       // Sidebar definition.
@@ -5847,15 +5874,20 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
       reportStateFailure(t('page.notRegistered', { kind }))
       return false
     }
-    const editor = editors.find(row => row.id === editorId && row.scope === 'session')
+    const editor = editors.find(row => row.id === editorId && (row.scope === 'session' || row.sidebarProjection !== undefined))
     if (editor === undefined) {
       reportStateFailure(t('page.openFailed', { kind }))
       return false
     }
+    const projection = getWorkbenchSidebarProjection(editor)
+    if (typeof options?.sidebarEntryId === 'string' && options.sidebarEntryId !== projection?.definition.id) return false
+    if (projection !== undefined && (projection.resourceOnly && requestedContentId === undefined
+      || requestedContentId !== undefined && !projection.accepts(requestedContentId, true)
+      || editor.scope === 'session' && targetBinding === undefined)) return false
     if (floating && options?.floating === true) {
       return floating.route?.({ workbenchId, kind, options, ...(targetBinding ? { binding: targetBinding } : {}), ...(active ? { sourceId: active.id } : {}) }) ?? false
     }
-    const state = nativeTabState(kind, options)
+    const state = sidebarImplementationState(editor, nativeTabState(kind, options))
     const replace = options?.replaceTab === true
     const targetSessionId = targetBinding?.sessionId
     if (requestedContentId !== undefined && targetSessionId !== undefined
@@ -5865,10 +5897,21 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
       // the new Area or silently falling through to the global Sidebar.
       return false
     }
-    if (!replace && options?.revealIfOpened !== false) {
+    if (projection !== undefined) {
+      const existing = findWorkbenchSidebarRevealTab(editor, group.tabs, targetBinding, requestedContentId, options?.revealIfOpened)
+      if (existing !== undefined) {
+        commit({
+          type: 'update-tab-state', tabId: existing.id, state: nativeSidebarRevealState(existing.state, state, requestedContentId),
+          ...(existing.bindingGeneration === undefined ? {} : { bindingGeneration: existing.bindingGeneration }),
+        })
+        commit({ type: 'activate', groupId: group.id, tabId: existing.id })
+        return true
+      }
+    } else if (!replace && options?.revealIfOpened !== false) {
       const requestedParams = options?.params
       const existing = group.tabs.find(tab => {
-        if (tab.editorId !== editor.id || tab.editorScope !== 'session' || !sameEditorSource(tab, targetBinding)) return false
+        if (tab.editorId !== editor.id || tab.editorScope !== editor.scope || !matchesSidebarImplementation(editor, tab.state)
+          || (editor.scope === 'session' && !sameEditorSource(tab, targetBinding))) return false
         const previous = tab.state !== null && typeof tab.state === 'object' && !Array.isArray(tab.state)
           ? tab.state as { readonly nativeParams?: unknown; readonly nativeContentId?: unknown }
           : undefined
@@ -5915,6 +5958,7 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
     targetBinding?.sessionId,
     source,
     editors.flatMap(editor => editor.declaration?.conversationResources ?? []),
+    editors,
   )
 
   const areaContentIdentity = useMemo<AreaContentCommandIdentityV1 | undefined>(() => active === undefined
@@ -5928,7 +5972,7 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
       ...(active.sessionId === undefined ? {} : { sessionId: active.sessionId }),
       bindingGeneration: active.bindingGeneration ?? 0,
     }, [active?.bindingGeneration, active?.editorId, active?.editorScope, active?.id, active?.sessionId, group.id])
-  const areaContentCommandStateRef = useRef<AreaContentCommandStateV1>()
+  const areaContentCommandStateRef = useRef<AreaContentCommandStateV1>(undefined)
   const areaContentCommandHandlers: AreaContentCommandHandlersV1 = {
     commit,
     openBindingPicker: () => { setBindingOpen(true) },
@@ -6338,6 +6382,7 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
       data-collapse-edge={collapseEdge}
       data-area-menu-open={menu !== undefined || undefined}
       data-workbench-group={group.id}
+      data-workbench-group-owner={workbenchId}
       data-workbench-area-merge-source={areaMergeDragging || undefined}
       onFocusCapture={() => {
         if (floating && (active?.editorId === 'workbench.conversation' || active?.editorId === 'workbench.conversation.start')) { floating.focusedWorkbenchId = workbenchId; floating.focusedBinding = targetBinding; floating.invalidate() }
@@ -6388,9 +6433,10 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
                   const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? group.tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + group.tabs.length) % group.tabs.length
                   const next = group.tabs[nextIndex]; if (next !== undefined) { commit({ type: 'activate', groupId: group.id, tabId: next.id }); requestAnimationFrame(() => findAreaTabElement(areaRef.current, next.id)?.querySelector<HTMLButtonElement>('[role="tab"]')?.focus()) }
                 }}>
-                <span className={css.editorGlyph} data-editor-icon={tabPresentation.icon}><EditorIcon name={tabPresentation.icon} iconSvg={tabPresentation.iconSvg} /></span>
+                <span className={css.editorGlyph} data-editor-icon={tabPresentation.icon}><EditorIcon name={tabPresentation.icon} iconSvg={tabPresentation.iconSvg} nativeIcon={tabPresentation.nativeIcon} /></span>
                 <WorkbenchTabStatus summary={summary} />
-                <WorkbenchAreaTabLabel tab={tab} fallback={summary.title} fontSize={tabFontSize} />
+                <WorkbenchNativeTabLabel instanceId={floating ? floatingInstanceKey(workbenchId, tab.id) : tab.id}
+                  fallback={summary.title} className={css.areaTabLabel} fontSize={tabFontSize} />
               </button>
               </WorkbenchTabTooltip>
               <button type="button" className={css.areaTabDetach} aria-label={t('page.detachTab', { name: summary.title })} title={t('page.detachArea')} onClick={(event) => { event.stopPropagation(); commit({ type: 'move-tab', tabId: tab.id, targetGroupId: group.id, edge: 'right', ids: { groupId: nextId('group'), splitId: nextId('split') } }) }}><DetachPageIcon /></button>
@@ -6444,7 +6490,7 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
                 }}
               >
                 <WorkbenchTabStatus summary={summary} />
-                <span className={css.editorOptionIcon} data-editor-icon={summary.icon}><EditorIcon name={summary.icon} iconSvg={summary.iconSvg} /></span>
+                <span className={css.editorOptionIcon} data-editor-icon={summary.icon}><EditorIcon name={summary.icon} iconSvg={summary.iconSvg} nativeIcon={summary.nativeIcon} /></span>
                 <span className={css.tabOverviewItemTitle}>{summary.title}{summary.information?.detail ? <small>{summary.information.detail}</small> : null}</span>
                 <small>{summary.statusLabel}</small>
               </button></WorkbenchTabTooltip>)}
@@ -6556,7 +6602,7 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
               ownerId={group.id}
               side={floatingMenuSide}
               open={collapsePreviewOpen}
-              icon={activePresentation.icon} iconSvg={activePresentation.iconSvg}
+              icon={activePresentation.icon} iconSvg={activePresentation.iconSvg} nativeIcon={activePresentation.nativeIcon}
               title={collapsePreviewTitle}
               detail={collapsePreviewSummary}
               tabs={tabSummaries.slice(0, 6)}
@@ -6639,8 +6685,9 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
         </div>
       </header>
       <div ref={bodyRef} id={`workbench-area-body-${group.id}`} className={css.body} data-workbench-body>
-        {project && props.directory && (active === undefined || projectOverviewOpen) ? <WorkbenchProjectOverview project={project} directory={props.directory} workbenchId={workbenchId} tasks={props.bayAgentSnapshot} controller={props.bayAgentController} writable={props.layoutActionsEnabled} onEditBackground={editAreaBackground ? () => editAreaBackground(group.id) : undefined}
+        {project && props.directory && (active === undefined || projectOverviewOpen) ? <WorkbenchProjectOverview key={`${workbenchId}:${project.projectId}`} project={project} directory={props.directory} workbenchId={workbenchId} areaId={group.id} tasks={props.bayAgentSnapshot} controller={props.bayAgentController} writable={props.layoutActionsEnabled} onEditBackground={editAreaBackground ? () => editAreaBackground(group.id) : undefined}
           onAddPage={() => { setProjectOverviewOpen(false); editorMenuAnchorRef.current = emptyEditorTriggerRef.current ?? areaMenuTriggerRef.current; setEditorMenuMode('add'); setMenu('editor') }}
+          onNewConversation={projectConversationStart ? () => { addEditor(projectConversationStart); setProjectOverviewOpen(false) } : undefined}
           onOpenSession={session => { const binding = { sessionId: session.sessionId!, ...(project.workspaceId ? { workspaceId: project.workspaceId } : {}) }; const existing = group.tabs.find(tab => tab.binding?.sessionId === binding.sessionId && tab.editorId === 'workbench.conversation'); if (existing) commit({ type: 'activate', groupId: group.id, tabId: existing.id }); else commit({ type: 'add-tab', groupId: group.id, tab: createSessionTab(nextId('tab'), 'workbench.conversation', binding, sessionRows[binding.sessionId]?.displayTitle ?? session.title) }); setProjectOverviewOpen(false) }} /> : active === undefined ? (
           <WorkbenchEmptyArea editors={selectableEditors} context={{ hasWorkspace, hasSession }} onSelect={addEditor} triggerRef={emptyEditorTriggerRef} expanded={menu === 'editor'}
             onSetProject={editAreaProject === undefined ? undefined : () => editAreaProject(group.id)}
@@ -6762,23 +6809,11 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
   )
 }
 
-function WorkbenchAreaTabLabel({ tab, fallback, fontSize }: { tab: TabDocument; fallback: string; fontSize: number }) {
-  const runtime = useFloatingWorkspace()
-  const identity = runtime?.visibleWorkbenchId ? floatingInstanceKey(runtime.visibleWorkbenchId, tab.id) : tab.id
-  const renderNativeTitle = useSyncExternalStore(
-    subscribeWorkbenchNativeTabTitles,
-    () => getWorkbenchNativeTabTitle(identity),
-    () => getWorkbenchNativeTabTitle(identity),
-  )
-  const nativeTitle = renderNativeTitle?.()
-  return <span className={css.areaTabLabel} style={{ fontSize: `${fontSize}px` }}>{nativeTitle ?? fallback}</span>
-}
-
 function AreaMenu({
   anchorRef, surfaceRef, side, align, active, activeTask, canCloseArea, group, sibling, document, commit, close, requestSplit, splitActive, openRelated, openOfficial, addPage, showPages, editProject, toggleCollapse, canCollapse, collapseLabel,
 }: {
-  anchorRef: RefObject<HTMLElement>
-  surfaceRef: RefObject<HTMLDivElement>
+  anchorRef: RefObject<HTMLElement | null>
+  surfaceRef: RefObject<HTMLDivElement | null>
   side: FloatingMenuSide
   align: 'start' | 'end'
   active: TabDocument | undefined
@@ -6986,13 +7021,14 @@ function Editor({
       const request = { floating: true, ...options, sourceEpoch, sourceGeneration: tab.bindingGeneration ?? 0, sourceLocationGeneration: placementGeneration }
       return floating && managed ? floating.route?.({ workbenchId, kind, options: request, ...(tab.binding ? { binding: tab.binding } : {}), sourceId: tab.id }) ?? false : commands.openNativeTab(kind, request)
     },
+    canOpenSidebarTab: (kind: string) => actionable() && editors.some(row => row.sidebarProjection?.definition.kind === kind),
     openConversationResource: (...args: Parameters<typeof commands.openConversationResource>) => {
       const automatic = args[1]?.trigger === 'automatic'
       if (!actionable(automatic)) return 'rejected' as const
       if (automatic && floating && managed) return routeWorkbenchConversationResource((kind, options) => floating.route?.({
         workbenchId, kind, options: { ...options, sourceEpoch, sourceGeneration: tab.bindingGeneration ?? 0, sourceLocationGeneration: placementGeneration },
         ...(tab.binding ? { binding: tab.binding } : {}), sourceId: tab.id,
-      }) ?? false, args[0], floating.policy?.(), args[1], tab.sessionId, args[2], editors.flatMap(row => row.declaration?.conversationResources ?? []))
+      }) ?? false, args[0], floating.policy?.(), args[1], tab.sessionId, args[2], editors.flatMap(row => row.declaration?.conversationResources ?? []), editors)
       const result = commands.openConversationResource(...args)
       if (result === 'rejected') commands.reportStateFailure(t('layout.sourcePageDenied'))
       return result
@@ -7016,7 +7052,7 @@ function Editor({
     focus: () => { if (actionable()) commands.commit({ type: 'activate', groupId: projection.areaId, tabId: tab.id }) },
   }
   const unavailableReason = sessionUnavailable
-    ?? (!editorAvailable ? 'editor' : undefined)
+    ?? (!editorAvailable || !matchesSidebarImplementation(editor, tab.state) ? 'editor' : undefined)
   const extensionRow = workbenchExtensionAccessForEditorV1(extensionAccess, tab.editorId, editors.map(row => row.id))
   const extensionUnavailable = extensionRow === undefined ? undefined : extensionRow
   const extensionCopy = extensionUnavailable === undefined ? undefined : workbenchExtensionUnavailableCopyV1(extensionUnavailable)
@@ -7041,7 +7077,7 @@ function Editor({
         <button type="button" onClick={commands.openBindingPicker}>{t('area.chooseAnotherConversation')}</button>
       ) : null}
       {unavailableReason === 'editor' && editors
-        .filter(editor => editor.scope === tab.editorScope && editor.id !== tab.editorId)
+        .filter(editor => editor.scope === tab.editorScope && editor.id !== tab.editorId && getWorkbenchSidebarProjection(editor) === undefined)
         .map(editor => (
           <button key={`${editor.scope}:${editor.id}`} onClick={() => { commands.commit({
             type: 'replace-editor', tabId: tab.id, editorId: editor.id, lastKnownTitle: editor.label,
@@ -7051,7 +7087,7 @@ function Editor({
       <button onClick={() => { props.close() }}>{t('settings.closeView')}</button>
     </div>
   )
-  if (!editorAvailable || sessionUnavailable !== undefined || floating?.canUseEditor?.(workbenchId, tab.editorId) === false) return unavailable
+  if (unavailableReason !== undefined || floating?.canUseEditor?.(workbenchId, tab.editorId) === false) return unavailable
   if (persistedStateFailure !== undefined) return <div className={css.unavailable} role="alert" data-workbench-extension-state="rejected">
     <strong>{t('area.savedPageStateExceedsTheExtensionS')}</strong>
     <span>{tab.editorId}</span>
@@ -7108,7 +7144,10 @@ function Editor({
   // task. A registered close guard keeps an unsaved view mounted instead.
   if (effectiveLifecycle.visibility !== 'visible' && effectiveLifecycle[effectiveLifecycle.visibility] === 'dispose'
     && !floating?.hasGuard(tab.id, workbenchId)) return null
-  return <MountedEditorOutlet metrics={runtimeMetrics}><Suspense fallback={<WorkbenchPageLoading label={workbenchPageTitle(t, tab.editorId, editor?.label ?? tab.lastKnownTitle)} icon={editor?.icon ?? 'extension'} />}>{tab.editorScope === 'session' && tab.sessionId !== undefined
+  const sidebar = getWorkbenchSidebarProjection(editor)
+  return <MountedEditorOutlet metrics={runtimeMetrics}><Suspense fallback={<WorkbenchPageLoading label={workbenchPageTitle(t, tab.editorId, editor?.label ?? tab.lastKnownTitle)} icon={editor?.icon ?? 'extension'} />}>{sidebar !== undefined
+    ? sidebar.render(props)
+    : tab.editorScope === 'session' && tab.sessionId !== undefined
     ? renderSlot('workbench.editor.session', props, {
       only: tab.editorId, fallback: unavailable,
     })
@@ -7708,7 +7747,7 @@ export function WorkbenchSettingsSection({
   const [packageImportConfirmed, setPackageImportConfirmed] = useState(false)
   const [packageRestartPrompt, setPackageRestartPrompt] = useState<{ transactionId: string; reason: string }>()
   const [packageResumeTransactionId, setPackageResumeTransactionId] = useState<string>()
-  const packageResumeAttemptedRef = useRef<string>()
+  const packageResumeAttemptedRef = useRef<string>(undefined)
   const [externalBindingDialog, setExternalBindingDialog] = useState<{
     workbenchId: string
     inputs: WorkbenchRuntimeReadinessSnapshotV1['requiredInputs']
@@ -7725,8 +7764,8 @@ export function WorkbenchSettingsSection({
   const [exportDialogMessage, setExportDialogMessage] = useState<string>()
   const packageFileInputRef = useRef<HTMLInputElement>(null)
   const workbenchCardRefs = useRef(new Map<string, HTMLElement>())
-  const returnFocusWorkbenchId = useRef<string>()
-  const pendingImportedWorkbenchId = useRef<string>()
+  const returnFocusWorkbenchId = useRef<string>(undefined)
+  const pendingImportedWorkbenchId = useRef<string>(undefined)
   const [packageRuntimeStatus, setPackageRuntimeStatus] = useState<WorkbenchDistributionRuntimeStatusV1 | undefined>(
     () => workbenchPackage?.runtimeStatus?.(),
   )

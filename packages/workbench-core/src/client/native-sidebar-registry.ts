@@ -1,10 +1,8 @@
 /**
- * The DSH right-sidebar identities that Workbench may project into an Area.
+ * Legacy Workbench identities and lifecycle adapters for built-in DSH pages.
  *
- * Keep this table as the only compatibility seam between a DSH tab kind and a
- * Workbench editor.  A DSH upgrade should change this table (and its contract
- * tests) instead of spreading package names through Frame, persistence, or
- * Area lifecycle code.
+ * New DSH implementations are discovered from the live sidebar registry in
+ * sidebar-compatibility.ts; no entry in this table is required for discovery.
  */
 export interface WorkbenchNativeSidebarDefinition {
   readonly kind: string
@@ -15,7 +13,7 @@ export interface WorkbenchNativeSidebarDefinition {
   /** Resource-only types are opened by a native body and stay out of menus. */
   readonly resourceOnly?: boolean
   /** Whether the native body can be projected into an Area today. */
-  readonly projection: 'ready' | 'resource-pending' | 'unsupported'
+  readonly projection: 'ready' | 'transient' | 'resource-pending' | 'unsupported'
   /** DSH resource identity patterns required before opening this body. */
   readonly resourcePatterns?: readonly string[]
   /** DSH lifecycle surface that the adapter must preserve. */
@@ -62,6 +60,15 @@ export const WORKBENCH_NATIVE_SIDEBAR_DEFINITIONS: readonly WorkbenchNativeSideb
     resourcePatterns: ['dsh-resource://file/**'],
     lifecycleContract: ['occurrence', 'store', 'children', 'resource'],
     fallback: 'unavailable',
+  },
+  {
+    kind: 'compaction-summary',
+    entryKey: '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/compaction',
+    label: 'Compaction summary',
+    resourceOnly: true,
+    projection: 'transient',
+    lifecycleContract: ['occurrence', 'resource'],
+    fallback: 'none',
   },
   {
     kind: 'changes-review',

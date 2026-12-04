@@ -13,9 +13,9 @@ import {
   blocksForBase,
   defaultBlocksFor,
   type AgentBasePresetId,
-  type AgentGuestAccess,
   type WorkbenchAgentDefinitionV1,
 } from '../agent-assembly-model.ts'
+import { agentKitCapabilityContribution, type AgentKitCapabilityV1 } from '../agent-kit-contract.ts'
 import css from './WorkbenchAgentAssemblyDialog.module.css'
 
 const PRESET_MESSAGES = {
@@ -42,12 +42,6 @@ const STEPS: readonly { id: BuildStep; label: WorkbenchMessageKey }[] = [
   { id: 'profile', label: 'assembly.step.profile' },
 ]
 
-const GUEST_OPTIONS: readonly { id: AgentGuestAccess; label: WorkbenchMessageKey; description: WorkbenchMessageKey }[] = [
-  { id: 'none', label: 'assembly.guest.none', description: 'assembly.guest.noneHelp' },
-  { id: 'read-only', label: 'assembly.guest.read-only', description: 'assembly.guest.readOnlyHelp' },
-  { id: 'approved', label: 'assembly.guest.approved', description: 'assembly.guest.approvedHelp' },
-]
-
 export interface AgentAssemblyRowV1 {
   readonly definition: WorkbenchAgentDefinitionV1
   readonly presetId: string
@@ -55,6 +49,8 @@ export interface AgentAssemblyRowV1 {
   readonly reason?: string
   /** Selected tools or skills that no Host extension executes. The Host refuses to register while this is non-empty. */
   readonly missing?: readonly string[]
+  readonly approvedCapabilities?: readonly { readonly id: string; readonly version: string; readonly kind: 'tool' | 'skill' }[]
+  readonly pendingCapabilities?: readonly string[]
   /** The imported package's source had this revision registered. */
   readonly suggested?: 'complete' | 'template-signed' | 'template-unsigned'
 }
@@ -63,8 +59,9 @@ export interface AgentAssemblySessionUseV1 { readonly sessionKey: string; readon
 
 export interface AgentAssemblyClientV1 {
   list(workbenchId: string): Promise<readonly AgentAssemblyRowV1[]>
+  catalog(workbenchId: string): Promise<readonly AgentKitCapabilityV1[]>
   save(workbenchId: string, input: AgentAssemblyDraftV1): Promise<AgentAssemblyRowV1>
-  register(workbenchId: string, agentId: string, revision: number): Promise<AgentAssemblyRowV1>
+  register(workbenchId: string, agentId: string, revision: number, capabilityIds?: readonly string[]): Promise<AgentAssemblyRowV1>
   unregister(workbenchId: string, agentId: string, revision: number): Promise<{ row: AgentAssemblyRowV1; sessions: readonly AgentAssemblySessionUseV1[] }>
 }
 
@@ -87,13 +84,19 @@ export function createAgentAssemblyClient(fetchImpl: typeof fetch = fetch): Agen
       const value = await post({ action: 'list', workbenchId })
       return Array.isArray(value) ? value.flatMap(row => rowOf(row)) : []
     },
+    async catalog(workbenchId) {
+      const value = await post({ action: 'catalog', workbenchId })
+      return Array.isArray(value) ? value.filter((row): row is AgentKitCapabilityV1 => typeof row === 'object' && row !== null
+        && typeof (row as AgentKitCapabilityV1).id === 'string' && typeof (row as AgentKitCapabilityV1).version === 'string'
+        && ((row as AgentKitCapabilityV1).kind === 'tool' || (row as AgentKitCapabilityV1).kind === 'skill')) : []
+    },
     async save(workbenchId, input) {
       const row = rowOf(await post({ action: 'save', workbenchId, ...input }))[0]
       if (row === undefined) throw new WorkbenchMessageError('assembly.invalidSaveResult')
       return row
     },
-    async register(workbenchId, agentId, revision) {
-      const row = rowOf(await post({ action: 'register', workbenchId, agentId, revision }))[0]
+    async register(workbenchId, agentId, revision, capabilityIds = []) {
+      const row = rowOf(await post({ action: 'register', workbenchId, agentId, revision, capabilityIds }))[0]
       if (row === undefined) throw new WorkbenchMessageError('assembly.invalidRegisterResult')
       return row
     },
@@ -115,7 +118,6 @@ export interface AgentAssemblyDraftV1 {
   readonly tools: readonly string[]
   readonly skills: readonly string[]
   readonly instructions?: string
-  readonly guestAccess: AgentGuestAccess
 }
 
 function rowOf(value: unknown): AgentAssemblyRowV1[] {
@@ -138,18 +140,20 @@ function sessionOf(value: unknown): AgentAssemblySessionUseV1[] {
 
 export function WorkbenchAgentAssemblyDialog({ workbenchId, workbenchName, gateway, editors = [], client: providedClient, onClose, returnFocusRef }: {
   workbenchId: string; workbenchName: string; gateway: WorkbenchToolGatewayV1
-  editors?: readonly WorkbenchEditorCatalogRow[]; client?: AgentAssemblyClientV1; onClose: () => void; returnFocusRef?: RefObject<HTMLElement>
+  editors?: readonly WorkbenchEditorCatalogRow[]; client?: AgentAssemblyClientV1; onClose: () => void; returnFocusRef?: RefObject<HTMLElement | null>
 }) {
   const { t } = useWorkbenchLocale()
   const client = useMemo(() => providedClient ?? createAgentAssemblyClient(), [providedClient])
   const [page, setPage] = useState<Page>('roster')
   const [agents, setAgents] = useState<readonly AgentAssemblyRowV1[]>([])
+  const [hostCatalog, setHostCatalog] = useState<readonly AgentKitCapabilityV1[]>([])
+  const [catalogLoaded, setCatalogLoaded] = useState(false)
   const [loadError, setLoadError] = useState<WorkbenchNotice>()
   const [draft, setDraft] = useState<AgentAssemblyDraftV1 | undefined>()
   const closeRef = useRef<HTMLButtonElement>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
-  const catalog = useMemo(() => gateway.catalog(), [gateway, agents])
+  const catalog = useMemo(() => hostCatalog.map(toGatewayEntry), [hostCatalog])
 
   useEffect(() => {
     closeRef.current?.focus()
@@ -159,31 +163,23 @@ export function WorkbenchAgentAssemblyDialog({ workbenchId, workbenchName, gatew
   }, [returnFocusRef])
   useEffect(() => {
     let cancelled = false
-    client.list(workbenchId).then(async rows => {
+    Promise.all([client.list(workbenchId), client.catalog(workbenchId)]).then(([rows, capabilities]) => {
       if (cancelled) return
       setAgents(rows)
-      // Imports register agents on the Host; the tool allowlist is workbench policy and catches up here.
-      const known = new Set(gateway.catalog().map(entry => entry.id))
-      const current = gateway.policy().agentAllowlists
-      for (const row of rows) {
-        const { agentId, tools } = row.definition
-        if (row.status !== 'registered' || !tools.every(toolId => known.has(toolId))) continue
-        if ([...(current[agentId] ?? [])].sort().join('\n') === [...tools].sort().join('\n')) continue
-        await gateway.setAgentAllowlist(agentId, tools).catch(() => undefined)
-      }
-    }, error => { if (!cancelled) setLoadError(workbenchErrorNotice(error, 'assembly.loadFailed')) })
+      setHostCatalog(capabilities)
+      setCatalogLoaded(true)
+    }).catch(error => { if (!cancelled) { setLoadError(workbenchErrorNotice(error, 'assembly.loadFailed')); setCatalogLoaded(true) } })
     return () => { cancelled = true }
-  }, [client, gateway, workbenchId])
+  }, [client, workbenchId])
 
-  const startNew = () => setDraft({ agentId: '', name: '', description: '', basePreset: 'standard', blocks: [...defaultBlocksFor('standard')], tools: [], skills: [], guestAccess: 'none' })
+  const startNew = () => setDraft({ agentId: '', name: '', description: '', basePreset: 'standard', blocks: [...defaultBlocksFor('standard')], tools: [], skills: [] })
   const edit = (row: AgentAssemblyRowV1) => {
     const definition = row.definition
-    setDraft({ agentId: definition.agentId, name: definition.name, description: definition.description, basePreset: definition.basePreset, blocks: [...definition.blocks], tools: [...definition.tools], skills: [...definition.skills], ...(definition.instructions === undefined ? {} : { instructions: definition.instructions }), guestAccess: definition.guestAccess })
+    setDraft({ agentId: definition.agentId, name: definition.name, description: definition.description, basePreset: definition.basePreset, blocks: [...definition.blocks], tools: [...definition.tools], skills: [...definition.skills], ...(definition.instructions === undefined ? {} : { instructions: definition.instructions }) })
   }
   const remember = (row: AgentAssemblyRowV1) => setAgents(current => [...current.filter(item => item.presetId !== row.presetId), row].sort((left, right) => left.definition.name.localeCompare(right.definition.name) || right.definition.revision - left.definition.revision))
   const published = async (row: AgentAssemblyRowV1) => { remember(row); setDraft(undefined) }
   const registered = async (row: AgentAssemblyRowV1) => {
-    await gateway.setAgentAllowlist(row.definition.agentId, row.definition.tools)
     remember(row)
   }
 
@@ -206,7 +202,7 @@ export function WorkbenchAgentAssemblyDialog({ workbenchId, workbenchName, gatew
           ? <WorkbenchToolGatewayDialog embedded gateway={gateway} workbenchId={workbenchId} workbenchName={workbenchName} editors={editors} onClose={onClose} />
           : draft === undefined
             ? <Roster agents={agents} loadError={loadError} catalog={catalog} client={client} workbenchId={workbenchId} onCreate={startNew} onEdit={edit} onRegistered={registered} onChanged={remember} />
-            : <Builder draft={draft} catalog={catalog} existing={agents.some(row => row.definition.agentId === draft.agentId)} client={client} workbenchId={workbenchId} onChange={setDraft} onCancel={() => setDraft(undefined)} onPublished={published} />}
+            : <Builder draft={draft} catalog={catalog} catalogLoaded={catalogLoaded} existing={agents.some(row => row.definition.agentId === draft.agentId)} client={client} workbenchId={workbenchId} onChange={setDraft} onCancel={() => setDraft(undefined)} onPublished={published} />}
       </div>
     </aside>
   </div>
@@ -223,22 +219,22 @@ function Roster({ agents, loadError, catalog, client, workbenchId, onCreate, onE
 }) {
   const { t } = useWorkbenchLocale()
   const [notice, setNotice] = useState<WorkbenchNotice>()
-  const toggle = async (row: AgentAssemblyRowV1) => {
+  const toggle = async (row: AgentAssemblyRowV1, reviewCapabilities = false) => {
     setNotice(undefined)
     try {
-      if (row.status === 'registered') {
+      if (row.status === 'registered' && !reviewCapabilities) {
         const result = await client.unregister(workbenchId, row.definition.agentId, row.definition.revision)
         onChanged(result.row)
         if (result.sessions.length > 0) setNotice({ key: 'assembly.sessionsStillUseRevision', params: { titles: result.sessions.map(session => session.title).join(', ') } })
       } else {
-        await onRegistered(await client.register(workbenchId, row.definition.agentId, row.definition.revision))
+      await onRegistered(await client.register(workbenchId, row.definition.agentId, row.definition.revision, row.definition.tools))
       }
     } catch (cause) { setNotice(workbenchErrorNotice(cause, 'assembly.registrationFailed')) }
   }
   return <section className={css.panel}>
     <div className={css.panelIntro}><div><h3>{t('editor.dedicatedAgentsForThisWorkbench')}</h3><p>{t('editor.savingCreatesARevisionRegisterARevision')}</p></div><button type="button" className={css.primary} onClick={onCreate}>{t('editor.assembleAnAgent')}</button></div>
     {loadError === undefined && notice === undefined ? null : <div className={css.error} role="alert">{workbenchNoticeText(t, notice ?? loadError)}</div>}
-    {agents.length === 0 ? <div className={css.empty}><strong>{t('editor.noDedicatedAgentsYet')}</strong><p>{t('editor.startWithABaseModeChooseCapabilities')}</p></div> : <div className={css.agentList}>{agents.map(row => <AgentCard key={row.presetId} row={row} catalog={catalog} onEdit={() => onEdit(row)} onToggle={() => void toggle(row)} />)}</div>}
+    {agents.length === 0 ? <div className={css.empty}><strong>{t('editor.noDedicatedAgentsYet')}</strong><p>{t('editor.startWithABaseModeChooseCapabilities')}</p></div> : <div className={css.agentList}>{agents.map(row => <AgentCard key={row.presetId} row={row} catalog={catalog} onEdit={() => onEdit(row)} onToggle={reviewCapabilities => void toggle(row, reviewCapabilities)} />)}</div>}
   </section>
 }
 
@@ -248,29 +244,35 @@ const SUGGESTION_TEXT: Record<NonNullable<AgentAssemblyRowV1['suggested']>, Work
   'template-unsigned': 'assembly.fromUnsigned',
 }
 
-function AgentCard({ row, catalog, onEdit, onToggle }: { row: AgentAssemblyRowV1; catalog: readonly ToolCatalogEntryV1[]; onEdit: () => void; onToggle: () => void }) {
+function AgentCard({ row, catalog, onEdit, onToggle }: { row: AgentAssemblyRowV1; catalog: readonly ToolCatalogEntryV1[]; onEdit: () => void; onToggle: (reviewCapabilities?: boolean) => void }) {
   const { t } = useWorkbenchLocale()
   const agent = row.definition
-  // The Host decides availability from installed executors; the catalog only adds what this browser cannot see.
+  // The Host catalog is the execution authority; Gateway-only entries are not selectable here.
   const missing = [...new Set([...(row.missing ?? []), ...agent.tools.filter(toolId => !catalog.some(entry => entry.id === toolId))])]
   const base = agentBasePresets().find(preset => preset.id === agent.basePreset)
   // A revision with missing tools cannot be registered; an already registered one can still be withdrawn.
   const unavailable = row.status === 'unavailable' || (row.status !== 'registered' && missing.length > 0)
   const status = row.status === 'registered' ? t('assembly.registered') : unavailable ? t('assembly.unavailable') : t('assembly.notRegistered')
   const note = row.reason ?? (unavailable && missing.length > 0 ? t('assembly.missingTools', { tools: missing.join(', ') }) : agent.description)
+  const capabilities = agent.tools.map(id => catalog.find(entry => entry.id === id)).filter((entry): entry is ToolCatalogEntryV1 => entry !== undefined)
   return <article className={css.agentCard}>
     <div className={css.agentIdentity}><strong>{agent.name}</strong><small>{agent.agentId} {t('editor.revision')} {agent.revision} · {base ? t(PRESET_MESSAGES[base.id].label) : agent.basePreset} · {status}</small><p>{note}</p>
       {row.suggested && row.status !== 'registered' ? <p className={css.warning}>{t(SUGGESTION_TEXT[row.suggested])}</p> : null}</div>
     <div className={css.agentMeta}><span>{agent.blocks.length} {t('editor.capabilityBlocks')}</span><span>{agent.tools.length} {t('editor.tools')}</span>{missing.length > 0 ? <span className={css.warning}>{missing.length} {t('editor.toolsNotInstalled')}</span> : null}</div>
+    {agent.origin.kind === 'bay-proposal' ? <p className={css.warning}>{t('assembly.bayProposal')}</p> : null}
+    {capabilities.length > 0 ? <div className={css.agentMeta}>{capabilities.map(capability => <span key={capability.id}>{capability.display.name}: {capability.kind === 'skill' ? t('assembly.skillInstructions') : capability.effect ?? t('assembly.effectUnknown')}{row.pendingCapabilities?.includes(capability.id) ? ' · ' + t('assembly.ownerReviewRequired') : ''}</span>)}</div> : null}
     <div className={css.cardActions}>
-      <button type="button" className={css.secondary} onClick={onToggle} disabled={unavailable}>{row.status === 'registered' ? t('assembly.unregister') : t('assembly.register')}</button>
+      {row.status === 'registered' && (row.pendingCapabilities?.length ?? 0) > 0
+        ? <button type="button" className={css.secondary} onClick={() => onToggle(true)} disabled={unavailable}>{t('assembly.reviewAndEnable')}</button>
+        : <button type="button" className={css.secondary} onClick={() => onToggle()} disabled={unavailable}>{row.status === 'registered' ? t('assembly.unregister') : t('assembly.reviewAndEnable')}</button>}
+      {row.status === 'registered' && (row.pendingCapabilities?.length ?? 0) > 0 ? <button type="button" className={css.secondary} onClick={() => onToggle()}>{t('assembly.unregister')}</button> : null}
       <button type="button" className={css.secondary} onClick={onEdit}>{t('editor.edit')}</button>
     </div>
   </article>
 }
 
-function Builder({ draft, catalog, existing, client, workbenchId, onChange, onCancel, onPublished }: {
-  draft: AgentAssemblyDraftV1; catalog: readonly ToolCatalogEntryV1[]; existing: boolean; client: AgentAssemblyClientV1
+function Builder({ draft, catalog, catalogLoaded, existing, client, workbenchId, onChange, onCancel, onPublished }: {
+  draft: AgentAssemblyDraftV1; catalog: readonly ToolCatalogEntryV1[]; catalogLoaded: boolean; existing: boolean; client: AgentAssemblyClientV1
   workbenchId: string; onChange: (draft: AgentAssemblyDraftV1) => void; onCancel: () => void; onPublished: (row: AgentAssemblyRowV1) => Promise<void>
 }) {
   const { t } = useWorkbenchLocale()
@@ -290,7 +292,7 @@ function Builder({ draft, catalog, existing, client, workbenchId, onChange, onCa
     <ol className={css.steps}>{STEPS.map((item, position) => <li key={item.id}><button type="button" className={position === index ? css.stepActive : css.step} aria-current={position === index ? 'step' : undefined} onClick={() => setStep(item.id)}>{position + 1}. {t(item.label)}</button></li>)}</ol>
     {step === 'preset' ? <PresetStep draft={draft} onChange={onChange} /> : null}
     {step === 'blocks' ? <BlockStep draft={draft} onChange={onChange} /> : null}
-    {step === 'tools' ? <ToolStep draft={draft} catalog={catalog} onChange={onChange} /> : null}
+    {step === 'tools' ? <ToolStep draft={draft} catalog={catalog} catalogLoaded={catalogLoaded} onChange={onChange} /> : null}
     {step === 'profile' ? <ProfileStep draft={draft} existing={existing} onChange={onChange} /> : null}
     {stepProblem === undefined && error === undefined ? null : <div className={css.error} role="alert">{workbenchNoticeText(t, error) ?? (stepProblem && t(stepProblem.messageKey, stepProblem.params))}</div>}
     <div className={css.builderActions}>
@@ -316,19 +318,20 @@ function BlockStep({ draft, onChange }: { draft: AgentAssemblyDraftV1; onChange:
   return <div className={css.choiceList}>{blocks.map(block => <label key={block.id} className={draft.blocks.includes(block.id) ? css.choiceActive : css.choice}><input type="checkbox" checked={draft.blocks.includes(block.id)} onChange={() => toggle(block.id)} /><span><strong>{BLOCK_MESSAGES[block.id] ? t(BLOCK_MESSAGES[block.id]!.label) : block.label}</strong><small>{BLOCK_MESSAGES[block.id] ? t(BLOCK_MESSAGES[block.id]!.description) : block.description}</small></span></label>)}</div>
 }
 
-function ToolStep({ draft, catalog, onChange }: { draft: AgentAssemblyDraftV1; catalog: readonly ToolCatalogEntryV1[]; onChange: (draft: AgentAssemblyDraftV1) => void }) {
+function ToolStep({ draft, catalog, catalogLoaded, onChange }: { draft: AgentAssemblyDraftV1; catalog: readonly ToolCatalogEntryV1[]; catalogLoaded: boolean; onChange: (draft: AgentAssemblyDraftV1) => void }) {
   const { t } = useWorkbenchLocale()
   // AgentKit mounts native Tool and Skill executors. MCP and CLI entries remain
   // available in the Gateway page, but selecting them here would create a
   // definition that no AgentKit binder can execute.
   const enabled = catalog.filter(entry => entry.visibility === 'enabled' && (entry.kind === 'tool' || entry.kind === 'skill'))
+  if (!catalogLoaded) return <div className={css.empty}><strong>{t('editor.loadingAgentCapabilities')}</strong></div>
   if (enabled.length === 0) return <div className={css.empty}><strong>{t('editor.noEnabledAgentToolsInTheCatalog')}</strong><p>{t('editor.enableAnExtensionToolOrSkillUnder')}</p></div>
   const toggle = (entry: ToolCatalogEntryV1) => {
     const tools = draft.tools.includes(entry.id) ? draft.tools.filter(id => id !== entry.id) : [...draft.tools, entry.id]
     const skills = entry.kind === 'skill' ? (draft.skills.includes(entry.id) ? draft.skills.filter(id => id !== entry.id) : [...draft.skills, entry.id]) : draft.skills
     onChange({ ...draft, tools, skills })
   }
-  return <div className={css.choiceList}>{enabled.map(entry => <label key={entry.id} className={draft.tools.includes(entry.id) ? css.choiceActive : css.choice}><input type="checkbox" checked={draft.tools.includes(entry.id)} onChange={() => toggle(entry)} /><span><strong>{entry.display.name}</strong><small>{entry.id} · {entry.kind}{entry.display.description === undefined ? '' : ` · ${entry.display.description}`}</small></span></label>)}</div>
+  return <div className={css.choiceList}>{enabled.map(entry => <label key={entry.id} className={draft.tools.includes(entry.id) ? css.choiceActive : css.choice}><input type="checkbox" checked={draft.tools.includes(entry.id)} onChange={() => toggle(entry)} /><span><strong>{entry.display.name}</strong><small>{entry.id} · {entry.kind} · {entry.kind === 'skill' ? t('assembly.skillInstructions') : entry.effect ?? t('assembly.effectUnknown')} · v{entry.version}{entry.display.description === undefined ? '' : ' · ' + entry.display.description}</small></span></label>)}</div>
 }
 
 function ProfileStep({ draft, existing, onChange }: { draft: AgentAssemblyDraftV1; existing: boolean; onChange: (draft: AgentAssemblyDraftV1) => void }) {
@@ -338,10 +341,19 @@ function ProfileStep({ draft, existing, onChange }: { draft: AgentAssemblyDraftV
     <label className={css.field}><span>{t('home.name')}</span><input value={draft.name} maxLength={80} onChange={event => onChange({ ...draft, name: event.target.value })} /></label>
     <label className={css.field}><span>{t('editor.description')}</span><textarea value={draft.description} maxLength={400} rows={3} onChange={event => onChange({ ...draft, description: event.target.value })} /><small>{t('editor.bayAgentUsesThisDescriptionWhenChoosing')}</small></label>
     <label className={css.field}><span>{t('editor.modeInstructions')}</span><textarea value={draft.instructions ?? ''} maxLength={AGENT_INSTRUCTION_LIMIT} rows={5} placeholder={t('editor.howThisAgentWorksAndWhatIt')} onChange={event => { const { instructions: _drop, ...rest } = draft; onChange(event.target.value ? { ...rest, instructions: event.target.value } : rest) }} /></label>
-    <fieldset className={css.guest}><legend>{t('editor.guestAccess')}</legend><div className={css.choiceList}>{GUEST_OPTIONS.map(option => <label key={option.id} className={draft.guestAccess === option.id ? css.choiceActive : css.choice}><input type="radio" name="guest-access" checked={draft.guestAccess === option.id} onChange={() => onChange({ ...draft, guestAccess: option.id })} /><span><strong>{t(option.label)}</strong><small>{t(option.description)}</small></span></label>)}</div></fieldset>
+    <p className={css.empty}>{t('assembly.ownerOnlyCapabilities')}</p>
   </div>
 }
 
 function toDefinition(draft: AgentAssemblyDraftV1): WorkbenchAgentDefinitionV1 {
-  return { schemaVersion: 1, agentId: draft.agentId, name: draft.name, description: draft.description, basePreset: draft.basePreset, tools: draft.tools, skills: draft.skills, blocks: draft.blocks, ...(draft.instructions === undefined ? {} : { instructions: draft.instructions }), guestAccess: draft.guestAccess, revision: 1, origin: { kind: 'manual' }, updatedAt: new Date(0).toISOString() }
+  return { schemaVersion: 2, agentId: draft.agentId, name: draft.name, description: draft.description, basePreset: draft.basePreset, tools: draft.tools, skills: draft.skills, blocks: draft.blocks, ...(draft.instructions === undefined ? {} : { instructions: draft.instructions }), revision: 1, origin: { kind: 'manual' }, updatedAt: new Date(0).toISOString() }
+}
+
+function toGatewayEntry(capability: AgentKitCapabilityV1): ToolCatalogEntryV1 {
+  const contribution = agentKitCapabilityContribution(capability)
+  return {
+    ...contribution,
+    visibility: 'enabled',
+    availability: 'available',
+  }
 }

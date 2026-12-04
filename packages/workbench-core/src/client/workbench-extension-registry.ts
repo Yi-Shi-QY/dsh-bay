@@ -1,5 +1,6 @@
 import type { WorkbenchEditorCatalog, WorkbenchEditorCatalogRow } from '../foundation/catalog.ts'
 import type { WorkbenchSettingsV4 } from '../foundation/persistence.ts'
+import { getWorkbenchSidebarProjection } from './sidebar-compatibility.ts'
 import {
   resolveWorkbenchExtensionAccessV1,
   type WorkbenchDshExtensionInventoryV1,
@@ -12,6 +13,7 @@ export interface WorkbenchExtensionRegistryV1 {
   readonly catalog: WorkbenchEditorCatalog
   getSnapshot(): WorkbenchExtensionAccessSnapshotV1
   subscribe(listener: () => void): () => void
+  startInventory(): void
   refresh(): Promise<void>
   dispose(): void
 }
@@ -21,8 +23,10 @@ export function createWorkbenchExtensionRegistryV1(options: {
   readonly catalog: WorkbenchEditorCatalog
   readonly settings: { getSnapshot(): { value: WorkbenchSettingsV4 | undefined }; subscribe(listener: () => void): () => void }
   readonly coreEditorIds: readonly string[]
+  readonly isBuiltinEditor?: (row: WorkbenchEditorCatalogRow) => boolean
   readonly coreVersion: string
   readonly dshGeneration: string
+  readonly deferInventory?: boolean
   readonly readDshInventory?: () => Promise<WorkbenchDshExtensionInventoryV1>
   readonly subscribeDshChanges?: (listener: () => void) => () => void
   readonly subscribeConnectionReset?: (listener: () => void) => () => void
@@ -32,13 +36,18 @@ export function createWorkbenchExtensionRegistryV1(options: {
   let visibleEditors: readonly WorkbenchEditorCatalogRow[] = []
   let accessSnapshot: WorkbenchExtensionAccessSnapshotV1 = { status: 'unavailable', extensions: [] }
   let disposed = false
+  let inventoryStarted = false
   let refreshGeneration = 0
   let latestRefresh: Promise<void> | undefined
   const listeners = new Set<() => void>()
 
   const recompute = (publish: boolean) => {
+    const catalog = options.catalog.getSnapshot()
+    const builtin = options.isBuiltinEditor === undefined ? [] : catalog.filter(options.isBuiltinEditor)
+    const builtinIds = new Set(builtin.map(row => row.id))
     const resolved = resolveWorkbenchExtensionAccessV1({
-      editors: options.catalog.getSnapshot(),
+      editors: catalog.filter(row => !builtinIds.has(row.id)),
+      dshSidebarEditors: new Set(catalog.filter(row => getWorkbenchSidebarProjection(row) !== undefined)),
       ...(dshInventory === undefined ? {} : { inventory: dshInventory }),
       consents: options.settings.getSnapshot().value?.extensionConsents ?? {},
       coreVersion: options.coreVersion,
@@ -47,7 +56,8 @@ export function createWorkbenchExtensionRegistryV1(options: {
     })
     // The resolver returns a minimal structural projection for the Host-safe
     // contract module; these are the same original Slot rows, already filtered.
-    visibleEditors = resolved.editors as unknown as readonly WorkbenchEditorCatalogRow[]
+    const visible = new Set([...resolved.editors, ...builtin])
+    visibleEditors = catalog.filter(row => visible.has(row))
     accessSnapshot = inventoryFailures.length === 0
       ? resolved.snapshot
       : { ...resolved.snapshot, inventoryFailures }
@@ -62,6 +72,11 @@ export function createWorkbenchExtensionRegistryV1(options: {
     },
     getSnapshot: () => accessSnapshot,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+    startInventory() {
+      if (inventoryStarted || disposed) return
+      inventoryStarted = true
+      refreshInBackground()
+    },
     refresh() {
       const work = refreshInventory()
       latestRefresh = work
@@ -116,14 +131,15 @@ export function createWorkbenchExtensionRegistryV1(options: {
       recompute(true)
   }
 
+  const refreshInBackground = () => { if (inventoryStarted) void registry.refresh() }
   const onCatalogChange = () => {
     recompute(true)
-    void registry.refresh()
+    refreshInBackground()
   }
   const offCatalog = options.catalog.subscribe(onCatalogChange)
   const offSettings = options.settings.subscribe(() => recompute(true))
-  const offDsh = options.subscribeDshChanges?.(() => { void registry.refresh() })
-  const offConnectionReset = options.subscribeConnectionReset?.(() => { void registry.refresh() })
-  void registry.refresh()
+  const offDsh = options.subscribeDshChanges?.(refreshInBackground)
+  const offConnectionReset = options.subscribeConnectionReset?.(refreshInBackground)
+  if (!options.deferInventory) registry.startInventory()
   return registry
 }

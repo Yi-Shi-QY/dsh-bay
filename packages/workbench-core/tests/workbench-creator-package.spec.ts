@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,26 +30,53 @@ async function fixture(withPage = false) {
   const installed = join(root, 'test-extension')
   const artifact = join(root, 'test-extension.tgz')
   const extensions = createCompleteExtensions({ profile: { dir: join(root, 'profile') }, native: { listBundles: async () => withPage ? [{ name: '@local/workbench-editor-example', installed: true, source: `file:${artifact}` }] : [] }, resolve: () => installed, peerAvailable: () => false } as never, new CompleteMigrationRegistry())
-  const register = vi.fn()
-  const services = new Map<string, unknown>([['tools', { register }], ['agentPresets', { presetForSession: (session: { preset: string }) => session.preset }], [WORKBENCH_COMPLETE_EXTENSIONS, extensions], [WORKBENCH_DIRECTORY_SERVICE, directory]])
-  installWorkbenchCreatorPackageTool({ get: (name: string) => services.get(name) } as never)
-  const [tool, options] = register.mock.calls[0]!
   const agent = { id: 'creator-session', session: { preset: 'cordis', header: { cwd } } }
+  const standard = { id: 'standard-session', session: { preset: 'standard', header: { cwd } } }
+  const include = vi.fn(() => () => {})
+  const on = vi.fn(() => () => {})
+  const services = new Map<string, unknown>([['tools', { include }], ['agents', { list: () => [agent, standard] }], ['agentPresets', { presetForSession: (session: { preset: string }) => session.preset }], [WORKBENCH_COMPLETE_EXTENSIONS, extensions], [WORKBENCH_DIRECTORY_SERVICE, directory]])
+  installWorkbenchCreatorPackageTool({ get: (name: string) => services.get(name), on } as never)
+  const [registry] = (include as ReturnType<typeof vi.fn>).mock.calls[0]!
+  const tool = registry.get('workbench_package_check', agent)
   const call = (args: unknown) => tool.execute(args, { agent, signal: new AbortController().signal })
-  return { root, cwd, directory, call, options, agent, installed, artifact }
+  return { root, cwd, directory, call, registry, agent, standard, on, installed, artifact }
 }
 
 describe('Creator Workbench package preflight', () => {
   it('checks a real extension source and final artifact, and stays scoped to Creator', async () => {
-    const { cwd, call, options, agent } = await fixture()
+    const { cwd, call, registry, agent, standard, on } = await fixture()
     const extension = join(cwd, 'extension')
     await cp(template, extension, { recursive: true })
     const { bytes, dependency } = await prepareDistributionArtifact(extension, () => false)
     await writeFile(join(cwd, 'extension.tgz'), bytes)
-    expect(options.when({ agent })).toBe(true)
-    expect(options.when({ agent: { session: { preset: 'standard' } } })).toBe(false)
+    expect(registry.get('workbench_package_check', agent)).toBeDefined()
+    expect(registry.get('workbench_package_check', standard)).toBeUndefined()
+    const listeners = new Map((on as ReturnType<typeof vi.fn>).mock.calls.map(([event, listener]) => [event, listener]))
+    const created = { id: 'new-creator', session: { preset: 'creator' } }
+    listeners.get('agent/created')({ agent: created })
+    expect(registry.get('workbench_package_check', created)).toBeDefined()
+    standard.session.preset = 'creator'
+    listeners.get('agent-preset/selected')(standard.id)
+    expect(registry.get('workbench_package_check', standard)).toBeDefined()
+    standard.session.preset = 'standard'
+    listeners.get('agent-preset/selected')(standard.id)
+    expect(registry.get('workbench_package_check', standard)).toBeUndefined()
     await expect(call({ action: 'extension', path: 'extension', platform: 'win32' })).resolves.toMatchObject({ status: 'passed', packageName: dependency.packageName, artifactSha256: dependency.archiveSha256 })
     await expect(call({ action: 'extension', path: 'extension.tgz', platform: 'linux' })).resolves.toMatchObject({ status: 'passed', editorIds: ['workbench.example'], artifactSha256: dependency.archiveSha256 })
+    for (const path of ['extension', 'extension.tgz']) {
+      await expect(call({ action: 'extension', path, requireSidebar: true })).resolves.toMatchObject({
+        status: 'passed', sidebar: { declaredEditorIds: ['workbench.example'], runtime: 'unverified' },
+      })
+    }
+    const manifestPath = join(extension, 'package.json')
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+    delete manifest.dsh.workbench.editors[0].presentation.sidebar
+    await writeFile(manifestPath, JSON.stringify(manifest))
+    await expect(call({ action: 'extension', path: 'extension', requireSidebar: true })).resolves.toMatchObject({
+      status: 'blocked', blockers: [expect.stringContaining('workbench.example')],
+      sidebar: { declaredEditorIds: [], runtime: 'unverified' },
+    })
+    await expect(call({ action: 'extension', path: 'extension' })).resolves.toMatchObject({ status: 'passed' })
     await expect(call({ action: 'extension', path: '../outside' })).resolves.toMatchObject({ status: 'blocked', stage: 'extension' })
     await expect(withWorkbenchExecutionOrigin({ accessId: 'guest', workbenchId: 'source', actor: 'lan-guest' }, () => call({ action: 'extension' }))).rejects.toThrow('Creator')
   })

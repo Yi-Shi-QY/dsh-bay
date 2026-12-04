@@ -3,6 +3,13 @@ import { useState } from 'react'
 import type { BayAgentControllerSnapshotV1, BayAgentControllerV1 } from './workbench-bay-agent-work.ts'
 import css from './WorkbenchBayAgentTasks.module.css'
 
+const STATUS_ICON: Record<string, string> = {
+  queued: '⏸', running: '⟳', waiting: '⏳', needs_input: '❓',
+  ready: '✓', blocked: '⛔', failed: '✕', completed: '✓', stopped: '—', proposed: '·',
+}
+
+/** Left-hand agent sidebar: vertical task list + attention queue.
+ *  Always rendered inside the Bay Agent tab (conversation is on the right). */
 export function WorkbenchBayAgentTasks({ controller, snapshot, workspaces, openWorker }: {
   controller: BayAgentControllerV1
   snapshot: BayAgentControllerSnapshotV1
@@ -10,45 +17,58 @@ export function WorkbenchBayAgentTasks({ controller, snapshot, workspaces, openW
   openWorker: (sessionId: string) => void
 }) {
   const { t } = useWorkbenchLocale()
-  const [objective, setObjective] = useState(''), [areaId, setArea] = useState(''), [workspaceId, setWorkspace] = useState(''), [mode, setMode] = useState('standard')
-  const [answers, setAnswers] = useState<Record<string, string>>({}), [pending, setPending] = useState(false), [error, setError] = useState('')
-  const attention = snapshot.attention.filter(row => row.status === 'open')
-  const selectedMode = snapshot.agentModeCapabilities?.find(row => row.id === mode)
-  const run = async (operation: () => Promise<unknown>) => { if (pending) return; setPending(true); setError(''); try { await operation() } catch (error) { setError(String(error)) } finally { setPending(false) } }
-  return <details className={css.tasks}>
-    <summary>{t('workspace.workbenchTasks')} {snapshot.workItems.filter(row => row.status === 'running').length} {t('task.running')}{attention.length ? <strong> · {attention.length} {t('workspace.needsAttention')}</strong> : null}</summary>
-    <div className={css.scroll}>
-      {error || snapshot.error ? <p role="alert" className={css.error}>{error || snapshot.error}</p> : null}
-      {attention.map(row => { const assignment = snapshot.assignments.find(item => item.assignmentId === row.assignmentId); return <section key={row.attentionId} className={css.attention} aria-label={t('workspace.itemsNeedingAttention')}>
-        <strong>{row.question}</strong>
-        {assignment?.workerSessionId ? <button onClick={() => openWorker(assignment.workerSessionId!)}>{t('workspace.openWorkerConversation')}</button> : null}
-        {assignment?.nativeInputPending ? <p>{t('workspace.respondToPermissionRequestsAndQuestionsIn')}</p> : <form onSubmit={event => { event.preventDefault(); void run(() => controller.resolveAttention(row.attentionId, answers[row.attentionId])) }}>
-          <input aria-label={t('workspace.replyOrInstructionsToResume')} value={answers[row.attentionId] ?? ''} onChange={event => setAnswers({ ...answers, [row.attentionId]: event.target.value })} placeholder={t('workspace.replyOrInstructionsToResume')} required />
-          <button disabled={pending || !answers[row.attentionId]?.trim()}>{t('workspace.replyAndResume')}</button>
-        </form>}
-        <button disabled={pending} onClick={() => void run(() => controller.dismissAttention(row.attentionId))}>{t('workspace.dismissReminder')}</button>
-      </section> })}
-      {snapshot.workItems.map(item => { const assignment = snapshot.assignments.find(row => row.assignmentId === item.currentAssignmentId); return <section key={item.workItemId} className={css.item}>
-        <div className={css.title}><strong>{item.objective}</strong><span>{t(`task.status.${item.status}`)}</span></div>
-        <small>{snapshot.areas.find(row => row.areaId === item.areaId)?.label ?? item.areaId} · {item.agentPreset ?? 'standard'}</small>
-        {assignment?.reportSummary ? <p>{assignment.reportSummary}</p> : null}
-        <div className={css.actions}>
-          {assignment?.workerSessionId ? <button onClick={() => openWorker(assignment.workerSessionId!)}>{t('workspace.openConversation')}</button> : null}
-          {item.status === 'ready' && controller.acceptWorkItem ? <button disabled={pending} onClick={() => void run(() => controller.acceptWorkItem!(item.workItemId))}>{t('workspace.acceptAsComplete')}</button> : null}
-          {item.status !== 'completed' ? assignment && assignment.state !== 'ended' ? <button disabled={pending} onClick={() => void run(() => controller.stopWorkItem(item.workItemId))}>{t('workspace.stopTask')}</button> : <button disabled={pending} onClick={() => void run(() => controller.startWorkItem(item.workItemId))}>{item.status === 'proposed' ? t('task.start') : t('task.newAttempt')}</button> : null}
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const run = async (op: () => Promise<unknown>) => {
+    if (pending) return; setPending(true); setError('')
+    try { await op() } catch (e) { setError(String(e)) } finally { setPending(false) }
+  }
+  const attention = snapshot.attention.filter(r => r.status === 'open')
+  const items = snapshot.workItems
+  const empty = attention.length === 0 && items.length === 0 && !snapshot.error
+
+  return <div className={css.sidebar}>
+    <header className={css.sidebarHeader}>
+      <strong>{t('workspace.bayAgentWorkItems')}</strong>
+      <span className={css.sidebarCount}>{items.filter(r => ['queued', 'running', 'waiting'].includes(r.status)).length}</span>
+    </header>
+    {error || snapshot.error ? <p role="alert" className={css.error}>{error || snapshot.error}</p> : null}
+    {empty ? <p className={css.sidebarEmpty}>{t('workspace.noWorkItemsYet')}</p> : null}
+    {attention.length > 0 ? <section className={css.attentionSection} aria-label={t('workspace.itemsNeedingAttention')}>
+      {attention.map(row => {
+        const asgn = snapshot.assignments.find(a => a.assignmentId === row.assignmentId)
+        return <div key={row.attentionId} className={css.attentionItem}>
+          <p className={css.attentionQ}>{row.question}</p>
+          {asgn?.workerSessionId ? <button className={css.ghostBtn} onClick={() => openWorker(asgn.workerSessionId!)}>{t('workspace.openWorkerConversation')}</button> : null}
+          {asgn?.nativeInputPending
+            ? <small className={css.hint}>{t('workspace.respondToPermissionRequestsAndQuestionsIn')}</small>
+            : <form className={css.replyForm} onSubmit={e => { e.preventDefault(); void run(() => controller.resolveAttention(row.attentionId, answers[row.attentionId])) }}>
+                <input className={css.input} value={answers[row.attentionId] ?? ''} aria-label={t('workspace.replyOrInstructionsToResume')} placeholder={t('workspace.replyOrInstructionsToResume')} onChange={e => setAnswers({ ...answers, [row.attentionId]: e.target.value })} />
+                <button className={css.btn} disabled={pending || !answers[row.attentionId]?.trim()}>{t('workspace.replyAndResume')}</button>
+              </form>}
+          <button className={css.ghostBtn} disabled={pending} onClick={() => void run(() => controller.dismissAttention(row.attentionId))}>{t('workspace.dismissReminder')}</button>
         </div>
-      </section> })}
-      <form className={css.create} onSubmit={event => { event.preventDefault(); void run(async () => { await controller.createWorkItem({ areaId: areaId || snapshot.areas[0]?.areaId || '', objective, workspaceId: workspaceId || workspaces[0]?.workspaceId || '', agentPreset: mode, start: true }); setObjective('') }) }}>
-        <label>{t('workspace.newTask')}<input value={objective} onChange={event => setObjective(event.target.value)} placeholder={t('workspace.youCanAlsoAssignThisInA')} required maxLength={20000} /></label>
-        <div className={css.fields}>
-          <label>{t('workspace.area')}<select value={areaId || snapshot.areas[0]?.areaId || ''} onChange={event => setArea(event.target.value)}>{snapshot.areas.map(row => <option key={row.areaId} value={row.areaId}>{row.label}</option>)}</select></label>
-          <label>{t('workspace.project')}<select value={workspaceId || workspaces[0]?.workspaceId || ''} onChange={event => setWorkspace(event.target.value)}>{workspaces.map(row => <option key={row.workspaceId} value={row.workspaceId}>{row.title || row.path || row.workspaceId}</option>)}</select></label>
-          <label>{t('workspace.agentMode')}<select value={mode} onChange={event => setMode(event.target.value)}>{(snapshot.agentModes?.length ? snapshot.agentModes : [{ id: "standard", name: "Standard" }]).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+      })}
+    </section> : null}
+    <div className={css.taskList}>
+      {items.map(item => {
+        const asgn = snapshot.assignments.find(a => a.assignmentId === item.currentAssignmentId)
+        const icon = STATUS_ICON[item.status] ?? '·'
+        const isActive = ['queued', 'running', 'waiting', 'needs_input', 'blocked', 'failed'].includes(item.status)
+        return <div key={item.workItemId} className={css.taskRow} data-status={item.status}>
+          <span className={css.taskIcon} aria-hidden="true">{icon}</span>
+          <div className={css.taskBody}>
+            <span className={css.taskObjective}>{item.objective}</span>
+            <small className={css.taskMeta}>{t(`task.status.${item.status}`)}{asgn?.reportSummary ? ' · ' + asgn.reportSummary.slice(0, 120) : ''}</small>
+          </div>
+          <div className={css.taskBtns}>
+            {item.status === 'ready' && controller.acceptWorkItem ? <button className={css.btn} disabled={pending} onClick={() => void run(() => controller.acceptWorkItem!(item.workItemId))} title={t('workspace.acceptAsComplete')}>✓</button> : null}
+            {asgn?.workerSessionId ? <button className={css.ghostBtn} onClick={() => openWorker(asgn.workerSessionId!)} title={t('workspace.openConversation')}>⇱</button> : null}
+            {isActive && asgn && asgn.state !== 'ended' ? <button className={css.ghostBtn} disabled={pending} onClick={() => void run(() => controller.stopWorkItem(item.workItemId))} title={t('workspace.stop')}>■</button> : null}
+          </div>
         </div>
-        {selectedMode?.known && !selectedMode.compaction ? <p className={css.warning} role="status">{t('workspace.thisModeDoesNotCompactContextAutomatically')}</p> : null}
-        {selectedMode && !selectedMode.known ? <p className={css.warning} role="status">{t('workspace.capabilitiesAreNotAvailableForThisMode')}</p> : null}
-        <button disabled={pending || !objective.trim() || !snapshot.areas.length || !workspaces.length}>{t('workspace.createAndDispatch')}</button>
-      </form>
+      })}
     </div>
-  </details>
+  </div>
 }

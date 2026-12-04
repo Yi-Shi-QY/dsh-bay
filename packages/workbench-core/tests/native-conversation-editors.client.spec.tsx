@@ -10,6 +10,7 @@ function nativeConversationContext(options: {
   readonly onOfficialWorkspaceOpen: () => void
   readonly injectArgs: unknown[][]
   readonly onHeaderAction?: () => void
+  readonly adoptDraft?: (sessionId: string) => void
 }) {
   const headerEntry = {
     options: { id: 'native-conversation-header' },
@@ -20,17 +21,18 @@ function nativeConversationContext(options: {
       name: 'conversation.content',
       scope: 'session-maybe',
       slots: { widthControls: { scope: 'root' } },
-      component: (props: { readonly selectWorkspace?: (workspaceId: string) => void; readonly useFactorySlot?: (name: string, fallback: ComponentType<Record<string, unknown>>) => ComponentType<Record<string, unknown>>; readonly sessionId?: string; readonly phase?: string }) => {
+      component: (props: { readonly onWorkspaceSelected: (workspaceId: string, adopt: (sessionId: string) => void) => Promise<void>; readonly useFactorySlot?: (name: string, fallback: ComponentType<Record<string, unknown>>) => ComponentType<Record<string, unknown>>; readonly sessionId?: string; readonly phase?: string }) => {
       const [revision, setRevision] = useState(0)
       const NativeView = props.useFactorySlot?.('widthControls', () => null) ?? (() => null)
       return <div data-native-session-id={props.sessionId}
         data-native-phase={props.phase} data-native-render-revision={revision}>
+        <p data-testid="native-transcript" data-native-session-id={props.sessionId}>{props.sessionId}</p>
         <NativeView />
-        <button type="button" onClick={() => { setRevision(value => value + 1); props.selectWorkspace?.('workspace-native') }}>
+        <button type="button" onClick={() => { setRevision(value => value + 1); void props.onWorkspaceSelected('workspace-native', options.adoptDraft ?? (() => {})).catch(() => {}) }}>
           选择工作区
         </button>
         <button type="button" aria-label="原生 Agent 模式" />
-        <textarea aria-label="原生 Composer" />
+        <textarea aria-label="原生 Composer" data-native-session-id={props.sessionId} />
       </div>
     },
     inject: (...args: never[]) => {
@@ -146,6 +148,76 @@ describe('Core native Conversation editors', () => {
     expect(action.closest('[data-testid="native-conversation-header"]')).not.toBeNull()
     fireEvent.click(action)
     expect(onHeaderAction).toHaveBeenCalledOnce()
+  })
+
+  it('keeps parallel Workbench Conversations bound when the official DSH main Session changes', async () => {
+    const createReference = (sessionId: string) => {
+      const sessionSnapshot = { blank: false, running: false, promptAttempted: false, awaitingFirstTurn: false, openState: 'open' }
+      const session = {
+        getSnapshot: () => sessionSnapshot,
+        subscribe: () => () => {},
+      }
+      const binding = { key: sessionId, ctx: {}, hooks: {}, keyedHooks: {}, props: { sessionId }, session }
+      return { sessionId, binding, ready: Promise.resolve(), release: vi.fn() }
+    }
+    const references = new Map(['area-session-a', 'area-session-b', 'official-session-c'].map(sessionId => [sessionId, createReference(sessionId)]))
+    const sourceForBinding = <T,>(value: T) => ({ getSnapshot: () => value, subscribe: () => () => {} })
+    const bindingSources = new WeakMap<object, ReturnType<typeof sourceForBinding>>()
+    for (const reference of references.values()) {
+      bindingSources.set(reference, sourceForBinding({ ...reference.binding, ctx: reference.binding.ctx }))
+    }
+    let officialMainSessionId = 'area-session-a'
+    const mainSessionSource = {
+      getSnapshot: () => {
+        const reference = references.get(officialMainSessionId)!
+        return bindingSources.get(reference)!.getSnapshot()
+      },
+      subscribe: () => () => {},
+    }
+    const ctx = nativeConversationContext({ onOfficialWorkspaceOpen: vi.fn(), injectArgs: [] }) as unknown as {
+      sessions: { retain: ReturnType<typeof vi.fn> }
+      slots: { _host?: { root: { getSnapshot: () => unknown }; scope: (name: string) => unknown } }
+    }
+    ctx.sessions = { retain: vi.fn((sessionId: string) => references.get(sessionId)) }
+    ctx.slots._host = {
+      root: { getSnapshot: () => ({ key: undefined, hooks: {}, keyedHooks: {}, props: {} }) },
+      scope: name => name === 'session' ? {
+        bindingSource: (reference?: object) => reference === undefined
+          ? mainSessionSource
+          : bindingSources.get(reference) ?? mainSessionSource,
+      } : undefined,
+    }
+    const editors = createWorkbenchOfficialAreaEditors(ctx as never)
+    const Conversation = editors.conversation as unknown as ComponentType<Record<string, unknown>>
+    const renderAreas = () => <>
+      <output data-testid="official-main-session">{officialMainSessionId}</output>
+      <Conversation instanceId="area-a" areaId="area-a" areaClaim="claim-a" sessionId="area-session-a" state={{}} setState={vi.fn()} close={vi.fn()} focus={vi.fn()} />
+      <Conversation instanceId="area-b" areaId="area-b" areaClaim="claim-b" sessionId="area-session-b" state={{}} setState={vi.fn()} close={vi.fn()} focus={vi.fn()} />
+    </>
+    const view = render(renderAreas())
+
+    await waitFor(() => expect(screen.getAllByTestId('native-transcript')).toHaveLength(2))
+    const assertAreaBindings = () => {
+      const areas = [...view.container.querySelectorAll('[data-workbench-native-conversation="chat"]')]
+      expect(areas.map(area => area.getAttribute('data-workbench-session-id'))).toEqual(['area-session-a', 'area-session-b'])
+      expect(areas.map(area => area.querySelector('[data-testid="native-transcript"]')?.getAttribute('data-native-session-id'))).toEqual(['area-session-a', 'area-session-b'])
+      expect(areas.map(area => area.querySelector('textarea')?.getAttribute('data-native-session-id'))).toEqual(['area-session-a', 'area-session-b'])
+    }
+    assertAreaBindings()
+
+    officialMainSessionId = 'official-session-c'
+    view.rerender(renderAreas())
+
+    expect(screen.getByTestId('official-main-session').textContent).toBe('official-session-c')
+    expect((mainSessionSource.getSnapshot() as { props: { sessionId: string } }).props.sessionId).toBe('official-session-c')
+    assertAreaBindings()
+    expect(ctx.sessions.retain).toHaveBeenCalledTimes(2)
+    expect(ctx.sessions.retain).toHaveBeenNthCalledWith(1, 'area-session-a', expect.objectContaining({
+      source: 'workbenchArea', facets: { conversation: true },
+    }))
+    expect(ctx.sessions.retain).toHaveBeenNthCalledWith(2, 'area-session-b', expect.objectContaining({
+      source: 'workbenchArea', facets: { conversation: true },
+    }))
   })
 
   it('uses the shared transition while history settles without remounting the native Composer', async () => {

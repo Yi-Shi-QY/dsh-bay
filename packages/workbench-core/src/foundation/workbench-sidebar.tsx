@@ -4,7 +4,7 @@ import { SidebarRoot } from './workbench-sidebar/generated/upstream/ui-sidebar/S
 type WorkspaceId = string
 
 /** Locked upstream Sidebar shell with only the New Session callback replaced. */
-export type WorkbenchSidebarProps = Omit<SidebarRootComponentProps, 'startSession'> & {
+export type WorkbenchSidebarProps = Omit<SidebarRootComponentProps, 'startSession' | 'useTheme' | 'useDocumentPortal' | 'useDocumentViewport' | 'animating'> & {
   startSession: (workspaceId?: WorkspaceId) => void | Promise<void>
 }
 

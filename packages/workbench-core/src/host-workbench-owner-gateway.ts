@@ -2,12 +2,14 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
 import { Readable, type Duplex } from 'node:stream'
+import { exchangeWorkbenchHostCookie } from './host-workbench-browser-auth.ts'
 import type { ConnectionRpcHandlerResult } from '@deepseek-ai/dsh-client-connection'
 import type { HostWorkbenchAccess } from './host-workbench-access.ts'
 import { WorkbenchAccessError } from './host-workbench-access.ts'
 import type { WorkbenchAccessContext } from './workbench-access-contract.ts'
 import { WORKBENCH_ACCESS_HEADER } from './workbench-access-contract.ts'
-import type { createGuestNativeTransport } from './host-workbench-native-access.ts'
+import { isBayAgentToolRoute } from './bay-agent-contract.ts'
+import { isWorkbenchOwnerRoute, type createGuestNativeTransport } from './host-workbench-native-access.ts'
 import type { WorkbenchCollaborationManagerV1, WorkbenchCollaborationSessionViewV1 } from './host-workbench-collaboration.ts'
 import type { ParticipantPresenceV1, WorkbenchCommandEnvelopeV1 } from './workbench-collaboration-contract.ts'
 import { WebSocketServer, type WebSocket } from 'ws'
@@ -22,10 +24,6 @@ export interface WorkbenchOwnerGatewayOptions {
   handleShare?(action: string, payload: unknown, context: WorkbenchAccessContext): Promise<ConnectionRpcHandlerResult>
   collaboration?: WorkbenchCollaborationManagerV1
 }
-const WORKBENCH_ROUTES = new Set([
-  '/api/workbench/directory/v1', '/api/workbench/bay-agent', '/api/workbench/bay-agent/draft', '/api/workbench/access/v1',
-  '/api/workbench/complete/v5', '/api/workbench/complete/v5/upload', '/api/workbench/complete/v5/download',
-])
 const VIEW_ACTIONS = new Set(['opened', 'ready', 'failed', 'status', 'heartbeat', 'watch-reclaim', 'reclaim-progress', 'metrics', 'attach', 'suspend', 'reclaim', 'reclaimed', 'floating-read', 'floating-stage'])
 const SHARE_ACTIONS = new Set(['start', 'stop', 'status', 'guest-rename', 'guest-kick', 'reduce'])
 const BOOT_READS = new Set(['/api/session/list', '/api/session/search', '/api/session/modelCatalog', '/api/session/page', '/api/session/projections', '/api/session/state', '/api/session/attachment', '/api/agentPresets/list'])
@@ -58,14 +56,14 @@ function rpc(response: ServerResponse, rpcId: unknown, result: ConnectionRpcHand
   headers(response); response.writeHead(200, { 'content-type': 'application/json' })
   response.end(JSON.stringify({ type: 'server-response', rpcId, result }))
 }
-async function sendResponse(response: ServerResponse, upstream: Response, head: boolean) {
+async function sendResponse(response: ServerResponse, upstream: Response, head: boolean, signal: AbortSignal) {
   upstream.headers.forEach((value, key) => {
     if (!['set-cookie', 'connection', 'transfer-encoding', 'content-encoding', 'content-length', 'location', 'access-control-allow-origin', 'access-control-allow-credentials'].includes(key)) response.setHeader(key, value)
   })
   headers(response); response.writeHead(upstream.status)
   if (!head && upstream.body) for await (const chunk of upstream.body) {
     if (response.destroyed) break
-    if (!response.write(chunk)) await once(response, 'drain')
+    if (!response.write(chunk)) await once(response, 'drain', { signal })
   }
   else await upstream.body?.cancel()
   response.end()
@@ -100,9 +98,10 @@ export async function createWorkbenchOwnerGateway(options: WorkbenchOwnerGateway
       const collaborationHolder = `browser-owner:${input.windowId}`
       const pageProofs = new Set<string>()
       let activeProof: string | undefined, activePageId: string | undefined
-      let view: OwnerView | undefined, ownerCookie = '', ticketAvailable = true, documentHtml: string | undefined
+      let view: OwnerView | undefined, ownerCookie = '', ticketAvailable = true
       let origin = '', closed = false, initializing: Promise<void> | undefined
       const server = createServer((request, response) => { void handle(request, response).catch(error => {
+        if (response.destroyed) return
         if (!response.headersSent) reject(response, error instanceof WorkbenchAccessError ? error.status : 503,
           error instanceof WorkbenchAccessError ? error.message : '浏览器工作台连接失败，请在 DSH 中查看状态后重试。')
         else response.destroy()
@@ -175,27 +174,14 @@ export async function createWorkbenchOwnerGateway(options: WorkbenchOwnerGateway
         socket.once('close', dispose); socket.once('error', dispose)
       }
       const initialize = async () => {
-        const cookieParts = new Map<string, string>()
-        let target = original
-        for (let attempt = 0; attempt < 4; attempt++) {
-          const response = await fetch(target, { redirect: 'manual', headers: { cookie: [...cookieParts.values()].join('; '), 'accept-encoding': 'identity' } })
-          for (const value of response.headers.getSetCookie()) {
-            const first = value.split(';', 1)[0]!, separator = first.indexOf('=')
-            if (separator > 0) cookieParts.set(first.slice(0, separator), first)
-          }
-          if ([301, 302, 303, 307, 308].includes(response.status)) {
-            const location = response.headers.get('location'); await response.body?.cancel()
-            if (!location) throw new Error('Host 未提供有效跳转。')
-            target = new URL(location, target)
-            if (target.origin !== upstream.origin) throw new Error('Host 跳转越界。')
-            continue
-          }
-          if (!response.ok || !response.headers.get('content-type')?.includes('text/html') || !response.body) { await response.body?.cancel(); throw new Error('Host 工作台页面不可用。') }
-          documentHtml = (await boundedBody(response.body)).toString('utf8')
-          ownerCookie = [...cookieParts.values()].join('; ')
-          break
+        const { documentUrl, cookie: upstreamCookie } = await exchangeWorkbenchHostCookie(original, upstream)
+        const response = await fetch(documentUrl, { redirect: 'manual', headers: { cookie: upstreamCookie, 'accept-encoding': 'identity' }, signal: AbortSignal.timeout(10_000) })
+        if (!response.ok || !response.headers.get('content-type')?.includes('text/html') || !response.body) {
+          await response.body?.cancel()
+          throw new Error('workbench-upstream-document-unavailable')
         }
-        if (!ownerCookie || !documentHtml) throw new Error('Host 页面认证未完成。')
+        await boundedBody(response.body)
+        ownerCookie = upstreamCookie
         const redeemed = await options.handleView('redeem', { ticket: nativeTicket })
         const candidate = obj(redeemed.ok ? obj(redeemed.value).view : undefined)
         if (candidate.schemaVersion !== 1 || candidate.windowId !== input.windowId || candidate.workbenchId !== input.workbenchId || candidate.mode !== 'browser-workbench' || typeof candidate.closeToken !== 'string') throw new Error('工作台身份兑换失败。')
@@ -203,8 +189,8 @@ export async function createWorkbenchOwnerGateway(options: WorkbenchOwnerGateway
         actor()
       }
       const proxy = async (request: IncomingMessage, response: ServerResponse, url: URL) => {
-        const sourceHeaders = new Headers({ cookie: ownerCookie, origin: upstream.origin, 'accept-encoding': 'identity', [WORKBENCH_ACCESS_HEADER]: view!.closeToken })
-        for (const name of ['content-type', 'accept', 'range', 'if-range']) {
+        const sourceHeaders = new Headers({ cookie: ownerCookie, origin: upstream.origin, 'accept-encoding': 'identity' })
+        for (const name of ['accept', 'range', 'if-range']) {
           const value = request.headers[name]
           if (typeof value === 'string') sourceHeaders.set(name, value)
         }
@@ -212,11 +198,11 @@ export async function createWorkbenchOwnerGateway(options: WorkbenchOwnerGateway
         const abort = () => lifetime.abort()
         request.once('aborted', abort); response.once('close', abort)
         try {
-          const body = request.method === 'GET' || request.method === 'HEAD' ? undefined : Readable.toWeb(request)
-          const result = await fetch(new URL(url.pathname + url.search, upstream), { method: request.method ?? 'GET', redirect: 'manual', headers: sourceHeaders, signal: lifetime.signal,
-            ...(body ? { body, duplex: 'half' } : {}) } as RequestInit)
+          const result = await fetch(new URL(url.pathname + url.search, upstream), {
+            method: request.method ?? 'GET', redirect: 'manual', headers: sourceHeaders, signal: lifetime.signal,
+          })
           if (result.status >= 300 && result.status < 400) { await result.body?.cancel(); reject(response, 502, 'Host 意外要求重新认证。'); return }
-          await sendResponse(response, result, request.method === 'HEAD')
+          await sendResponse(response, result, request.method === 'HEAD', lifetime.signal)
         } finally { request.off('aborted', abort); response.off('close', abort) }
       }
       async function handle(request: IncomingMessage, response: ServerResponse) {
@@ -282,16 +268,31 @@ export async function createWorkbenchOwnerGateway(options: WorkbenchOwnerGateway
           if (!SHARE_ACTIONS.has(action) || !options.handleShare || envelope.method !== 'workbench-share/' + action || payload.workbenchId !== undefined && payload.workbenchId !== input.workbenchId) { reject(response, 403, '分享操作不在当前工作台范围内。'); return }
           rpc(response, envelope.rpcId, await options.handleShare(action, { ...payload, workbenchId: input.workbenchId }, context)); return
         }
-        if (WORKBENCH_ROUTES.has(url.pathname)) { await proxy(request, response, url); return }
         if (url.pathname.startsWith('/api/')) {
           const lifetime = new AbortController(), abort = () => lifetime.abort()
           request.once('aborted', abort); response.once('close', abort)
           try {
             const body = method === 'GET' || method === 'HEAD' ? undefined : Readable.toWeb(request)
-            const result = await options.native.handleHttp(new Request(new URL(url.pathname + url.search, upstream), {
-              method, signal: lifetime.signal, headers: { 'content-type': request.headers['content-type'] ?? 'application/json' }, ...(body ? { body, duplex: 'half' } : {}),
-            } as RequestInit), context)
-            await sendResponse(response, result, method === 'HEAD')
+            const sourceHeaders = new Headers({ 'content-type': request.headers['content-type'] ?? 'application/json' })
+            const ownerRoute = isWorkbenchOwnerRoute(url.pathname)
+            if (ownerRoute) {
+              sourceHeaders.set(WORKBENCH_ACCESS_HEADER, view.closeToken)
+              for (const name of ['accept', 'range', 'if-range']) {
+                const value = request.headers[name]
+                if (typeof value === 'string') sourceHeaders.set(name, value)
+              }
+              const selector = request.headers.authorization
+              if (isBayAgentToolRoute(url.pathname) && selector && /^Bay-Session \S+$/iu.test(selector)) {
+                sourceHeaders.set('authorization', selector)
+              }
+            }
+            const carrierRequest = new Request(new URL(url.pathname + url.search, upstream), {
+              method, signal: lifetime.signal, headers: sourceHeaders, ...(body ? { body, duplex: 'half' } : {}),
+            } as RequestInit)
+            const result = ownerRoute
+              ? await options.native.handleOwnerWorkbenchHttp(carrierRequest, context)
+              : await options.native.handleHttp(carrierRequest, context)
+            await sendResponse(response, result, method === 'HEAD', lifetime.signal)
           } finally { request.off('aborted', abort); response.off('close', abort) }
           return
         }
@@ -300,6 +301,7 @@ export async function createWorkbenchOwnerGateway(options: WorkbenchOwnerGateway
         reject(response, 403, '此入口未向浏览器工作台开放。')
       }
       server.on('upgrade', (request, socket, head) => {
+        socket.on('error', () => socket.destroy())
         try {
           const url = new URL(request.url ?? '/', origin), proof = url.searchParams.get('bay-page')
           if (closed || !trusted(request) || !authenticated(request) || !proof || !pageProofs.has(proof)) throw new Error('unauthorized')
@@ -311,11 +313,12 @@ export async function createWorkbenchOwnerGateway(options: WorkbenchOwnerGateway
           }
           if (url.pathname !== '/api/remote.mux') throw new Error('unauthorized')
           request.url = '/api/remote.mux'
+          sockets.set(socket, proof)
+          socket.once('close', () => sockets.delete(socket))
           options.native.handleUpgrade(request, socket, head, actor(), (endpoint, _payload, phase) => {
             actor()
             if (!pageProofs.has(proof) || proof !== activeProof && (!BOOT_STREAMS.has(endpoint) || phase === 'item' && endpoint !== '$events')) throw new Error('此页面没有活动控制连接。')
           })
-          sockets.set(socket, proof); socket.once('close', () => sockets.delete(socket))
         } catch { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n') }
       })
       await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve() }) })

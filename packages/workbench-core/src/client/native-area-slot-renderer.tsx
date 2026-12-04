@@ -1,13 +1,15 @@
 import { createElement, useEffect, useSyncExternalStore, type ComponentType, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { originalWorkbenchAutomaticEntry } from './native-automatic-isolation.tsx'
 import { createNativeComposerOwnership } from './native-composer-ownership.ts'
+import { submitWorkbenchSidechat, type WorkbenchSidebarCommandPick, type WorkbenchSidechatOrigin } from './sidechat-command.ts'
+import { adaptWorkbenchExperimentalSidebarEntry, usesWorkbenchSidebarOccurrenceStore } from './sidebar-experimental-actions.tsx'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
-import { isWorkbenchNativeTabClosing } from './native-tab-occurrence.ts'
+import { isWorkbenchNativeTabClosing, withWorkbenchFilesNavigation } from './native-tab-occurrence.ts'
 import {
   workbenchBrowserAddressFor, workbenchChangesReviewAddress, workbenchResourceMatchesSession,
   type WorkbenchResourceRouteResult, type WorkbenchResourceSourceV1,
@@ -17,6 +19,8 @@ import { createSlotRenderer, renderFactoryRoot } from '../foundation/renderer/sc
 import { SlotAssemblyError } from '../foundation/renderer/errors.ts'
 import { isDeferredOfficialMoreRegistration } from './workbench-more-policy.ts'
 import { getWorkbenchClientSessions } from './session-service.ts'
+import { createWorkbenchCompactionPreview, WorkbenchCompactionPreview, workbenchCompactionEntryKey } from './native-compaction-preview.tsx'
+import { translateWorkbenchMessage } from '../foundation/workbench-locale.ts'
 import type {
   HocRenderOpts, RenderOpts, SlotRendererHost, SlotScope, SlotSpec, StandardSourceBinding, StoredEntry, StoredFactory, StoreInstanceLike,
 } from '@deepseek-ai/dsh-client-ui-slots'
@@ -138,15 +142,19 @@ export function createWorkbenchNativeAreaSlotRenderer(
   sessionId: string | undefined,
   standard: Record<string, unknown>,
   options: {
-    onSelectWorkspace?: (workspaceId: string) => void | Promise<void>
     onSelectAgentPreset?: (presetId: string) => void | Promise<void>
     /** Route the native Tool/Inspect action to the owning Workbench Area. */
     onInspectCall?: (callId: string) => void
     readInspectCallId?: () => string | undefined
+    enableCompactionPreview?: boolean
     /** Route DSH conversation resources into this Area instead of the official Sidebar. */
     onOpenResource?: (address: string, options?: Record<string, unknown>, source?: WorkbenchResourceSourceV1) => WorkbenchResourceRouteResult | boolean | void
     /** Route DSH Markdown HTTP(S) links into the same Area resource path. */
     sessionReference?: SessionReference
+    standaloneSidebar?: boolean
+    sidechatOrigin?: () => WorkbenchSidechatOrigin | undefined
+    onOpenSidebarTab?: (kind: string, options?: Record<string, unknown>) => void
+    chatRoot?: () => HTMLElement | undefined
     /**
      * The Workbench-owned tab occurrence.  Native Terminal uses the official
      * body but its upstream inject face historically looked up the occurrence
@@ -154,7 +162,7 @@ export function createWorkbenchNativeAreaSlotRenderer(
      * adapter provide the same model for an Area-local occurrence without
      * registering that occurrence in the official Sidebar.
      */
-    areaOccurrence?: { readonly read: () => SidebarRightTabInfo }
+    areaOccurrence?: { readonly read: () => SidebarRightTabInfo; readonly subscribe?: (listener: () => void) => () => void }
     /**
      * Runtime-local store namespace for an unbound Area occurrence.  A Start
      * editor has no Session id yet, so using `undefined` as the namespace
@@ -166,10 +174,36 @@ export function createWorkbenchNativeAreaSlotRenderer(
   } = {},
 ) {
   const sessions = getWorkbenchClientSessions(ctx)
+  const compaction = options.enableCompactionPreview ? createWorkbenchCompactionPreview(ctx, sessionId, options.scopeKey ?? 'conversation:' + sessionId) : undefined
   let live = true
   const adapted = new Map<StoredEntry, StoredEntry>()
   const adaptedAreaEntries = new Map<StoredEntry, StoredEntry>()
+  const adaptedSidebarEntries = new Map<StoredEntry, StoredEntry>()
   const composerOwnership = createNativeComposerOwnership()
+  const liveOrigin = <Origin extends { isCurrent(): boolean }>(origin: Origin | undefined): Origin | undefined =>
+    live && origin ? { ...origin, isCurrent: () => live && origin.isCurrent() } : undefined
+  const commandKeyboards = new Map<string, object>()
+  interface SlashMenu {
+    getSnapshot(): {
+      open: boolean
+      highlight: { source: string; index: number } | null
+      hit: { span: object } | null
+      groups: readonly { source: string; status: string; items: readonly { name: string }[] }[]
+    }
+  }
+  const commandMenus = new Map<string, { menu: SlashMenu; dismiss(): void }>()
+  const submitSidebarCommand = (id: SessionId, keyboard: object, pick?: WorkbenchSidebarCommandPick): boolean =>
+    options.sidechatOrigin !== undefined && submitWorkbenchSidechat(ctx, id, keyboard, () => liveOrigin(options.sidechatOrigin?.()), pick)
+  const pickSidebarCommand = (id: SessionId, source?: string, index?: number): boolean => {
+    const menuFace = commandMenus.get(id)
+    const menu = menuFace?.menu.getSnapshot()
+    const selected = source === undefined || index === undefined ? menu?.highlight : { source, index }
+    if (menuFace === undefined || !menu?.open || !menu.hit || selected?.source !== 'command') return false
+    const name = menu.groups.find(group => group.source === 'command' && group.status === 'ready')?.items[selected.index]?.name
+    if (name !== 'side') return false
+    const keyboard = commandKeyboards.get(id)
+    return keyboard !== undefined && submitSidebarCommand(id, keyboard, { token: `/${name}`, span: menu.hit.span, dismiss: menuFace.dismiss })
+  }
   const adaptedAgentPresetEntries = new Map<StoredEntry, StoredEntry>()
   // `isLive` is the renderer's authorization check for nested renderSlot
   // calls. Entries adapted through special Browser/Terminal/Agent seams do
@@ -200,8 +234,6 @@ export function createWorkbenchNativeAreaSlotRenderer(
     readonly release: () => void
   }>>()
   const roots = new Map<string, SlotRendererHost>()
-  const factoryCopies = new Map<StoredFactory, StoredFactory>()
-  const factoryOrigins = new Map<StoredFactory, StoredFactory>()
 
   const routeResource = (
     address: string,
@@ -356,7 +388,7 @@ export function createWorkbenchNativeAreaSlotRenderer(
     scopeBinding: StandardSourceBinding | undefined,
     occurrence: object,
   ): StoreInstanceLike | undefined {
-    const origin = factoryOrigins.get(definition) ?? definition
+    const origin = definition
     const declaration = origin.store
     if (declaration === undefined) return undefined
     const scopeKey = factoryScopeKey(origin, scopeBinding)
@@ -400,7 +432,7 @@ export function createWorkbenchNativeAreaSlotRenderer(
   }
 
   function retainFactoryOccurrence(definition: StoredFactory, occurrence: object): () => void {
-    const origin = factoryOrigins.get(definition) ?? definition
+    const origin = definition
     if (typeof origin.store !== 'function') return () => {}
     const record = factoryRecords.get(origin)?.get(occurrence)
     if (record === undefined) return () => {}
@@ -429,6 +461,39 @@ export function createWorkbenchNativeAreaSlotRenderer(
     factoryVersion: installedRendererHost?.getFactoryVersion ?? slotService.factoryVersion,
     subscribeFactory: installedRendererHost?.subscribeFactory ?? slotService.subscribeFactory,
     isFactoryLive: installedRendererHost?.isFactoryLive ?? slotService.isFactoryLive,
+  }
+  const originalFactories = new WeakMap<StoredFactory, StoredFactory>()
+  const fileFactories = new WeakMap<StoredFactory, StoredFactory>()
+
+  function factoryOf(name: string): StoredFactory | undefined {
+    const original = slotApi.factory?.(name)
+    const occurrence = options.areaOccurrence
+    if (original === undefined || (name !== 'sidebar.files.navigator' && name !== 'sidebar.files.navigator.toggle')
+      || (original.module ?? original.registrant) !== '@deepseek-ai/dsh-client-ui-sidebar-files'
+      || original.inject === undefined || occurrence?.subscribe === undefined || sessionId === undefined) return original
+    const existing = fileFactories.get(original)
+    if (existing !== undefined) return existing
+    const inject = original.inject
+    const localOccurrence = { read: occurrence.read, subscribe: occurrence.subscribe }
+    const adapted: StoredFactory = {
+      ...original,
+      inject: (...args) => {
+        const face = inject(...args)
+        const attach = face.attach
+        if (typeof attach !== 'function') return face
+        return {
+          ...face,
+          attach: (paneId: string, tabId: string, signal: AbortSignal) => {
+            const current = occurrence.read()
+            if (!live || signal.aborted || paneId !== current.panel.id || tabId !== current.tab.id || signal !== current.tab.signal) return () => {}
+            return withWorkbenchFilesNavigation(ctx.sidebarRight.tabDomain, sessionId, localOccurrence, () => attach(paneId, tabId, signal))
+          },
+        }
+      },
+    }
+    fileFactories.set(original, adapted)
+    originalFactories.set(adapted, original)
+    return adapted
   }
 
   function adaptAgentPresetEntry(entry: StoredEntry): StoredEntry {
@@ -543,13 +608,47 @@ export function createWorkbenchNativeAreaSlotRenderer(
    */
   function adaptAreaEntry(entry: StoredEntry, slot: string): StoredEntry {
     entry = originalWorkbenchAutomaticEntry(entry)
+    let sidebarEntry = adaptedSidebarEntries.get(entry)
+    if (sidebarEntry === undefined) {
+      sidebarEntry = adaptWorkbenchExperimentalSidebarEntry(entry, slot, {
+        openTab: (kind, placement) => { if (live) options.onOpenSidebarTab?.(kind, { floating: false, ...placement }) },
+        openResource: address => { routeResource(address, { floating: false }) },
+        chatRoot: () => live ? options.chatRoot?.() : undefined,
+        signal: options.areaOccurrence?.read().tab.signal,
+        ...(slot === 'conversation.session.header.actions' ? { terminals: ctx.get?.('webTerminals', false) } : {}),
+      })
+      adaptedSidebarEntries.set(entry, sidebarEntry)
+    }
+    if (sidebarEntry !== entry) return sidebarEntry
+    if (slot === 'conversation.input.overlay' && (entry.options.key ?? entry.options.id) === 'slash-menu' && entry.inject
+      && options.sidechatOrigin !== undefined) {
+      const cached = adaptedAreaEntries.get(entry)
+      if (cached) return cached
+      const inject = entry.inject
+      const value: StoredEntry = { ...copy(entry), inject: ((id: SessionId, ...args: never[]) => {
+        const face = (inject as unknown as (id: SessionId, ...args: never[]) => Record<string, unknown>)(id, ...args)
+        const { menu, onPick, onDismiss } = face
+        if (typeof onPick !== 'function' || typeof onDismiss !== 'function' || menu === undefined) return face
+        commandMenus.set(id, { menu: menu as SlashMenu, dismiss: () => onDismiss() })
+        return { ...face, onPick: (source: string, index: number, action?: string) => {
+          if (action !== 'drill' && pickSidebarCommand(id, source, index)) return
+          onPick(source, index, action)
+        } }
+      }) as StoredEntry['inject'] }
+      adaptedAreaEntries.set(entry, value)
+      return value
+    }
     if (slot === 'conversation.composer.bar' && entry.inject) {
       const cached = adaptedAreaEntries.get(entry)
       if (cached) return cached
       const inject = entry.inject
       const value: StoredEntry = { ...copy(entry), inject: ((...args: never[]) => {
         const original = inject(...args)
-        return { ...original, keyboard: composerOwnership.keyboard(original.keyboard) }
+        const sourceSessionId = typeof args[0] === 'string' ? args[0] as SessionId : sessionId as SessionId | undefined
+        if (sourceSessionId !== undefined && original.keyboard !== null && typeof original.keyboard === 'object') commandKeyboards.set(sourceSessionId, original.keyboard)
+        return { ...original, keyboard: composerOwnership.keyboard(original.keyboard,
+          keyboard => sourceSessionId !== undefined && submitSidebarCommand(sourceSessionId, keyboard),
+          () => sourceSessionId !== undefined && pickSidebarCommand(sourceSessionId)) }
       }) as StoredEntry['inject'] }
       adaptedAreaEntries.set(entry, value)
       return value
@@ -561,6 +660,23 @@ export function createWorkbenchNativeAreaSlotRenderer(
     // to the adapter so an upstream registration-shape change cannot bypass
     // Workbench's Area-local resource routing.
     const conversationIdentity = entry.options.key ?? entry.options.id
+    if (compaction && slot === 'conversation.chat.node' && (conversationIdentity === 'compaction' || conversationIdentity === 'manual-compaction') && entry.inject) {
+      const cached = adaptedAreaEntries.get(entry)
+      if (cached) return cached
+      const inject = entry.inject
+      const value: StoredEntry = { ...copy(entry), inject: ((upstreamSessionId: SessionId, ...args: never[]) => {
+        const original = (inject as unknown as (id: SessionId, ...values: never[]) => Record<string, unknown>)(upstreamSessionId, ...args)
+        return { ...original, openCompaction: async (seq: number, signal: AbortSignal) => {
+          if (!live || signal.aborted) return null
+          const result = nativeArea.hasEntry('sidebar.right.pane.tab', workbenchCompactionEntryKey)
+            ? await compaction.open(upstreamSessionId, seq, signal)
+            : 'unavailable'
+          return result === null ? null : translateWorkbenchMessage(ctx.locale?.getSnapshot().active ?? 'zh', `compaction.preview.${result}`)
+        } }
+      }) as StoredEntry['inject'] }
+      adaptedAreaEntries.set(entry, value)
+      return value
+    }
     const isChat = slot === 'conversation.view' && (
       conversationIdentity === '@deepseek-ai/dsh-client-ui-chat' || conversationIdentity === 'chat'
     )
@@ -837,30 +953,6 @@ export function createWorkbenchNativeAreaSlotRenderer(
     adaptedAreaEntries.set(entry, value)
     return value
   }
-  const adaptedFactory = (definition: StoredFactory): StoredFactory => {
-    if (definition.name !== 'conversation.content') return definition
-    const existing = factoryCopies.get(definition)
-    if (existing !== undefined) return existing
-    const originalInject = definition.inject
-    const copy: StoredFactory = {
-      ...definition,
-      ...(originalInject === undefined ? {} : {
-        inject: ((...args: never[]) => {
-          const injected = originalInject(...args)
-          return options.onSelectWorkspace === undefined
-            ? injected
-            : {
-                ...injected,
-                selectWorkspace: (workspaceId: string) => options.onSelectWorkspace!(workspaceId),
-              }
-        }) as StoredFactory['inject'],
-      }),
-    }
-    factoryCopies.set(definition, copy)
-    factoryOrigins.set(copy, definition)
-    return copy
-  }
-
   function hostFor(slot: string): SlotRendererHost | undefined {
     const cached = roots.get(slot)
     if (cached !== undefined) return cached
@@ -879,6 +971,7 @@ export function createWorkbenchNativeAreaSlotRenderer(
     const spec = slot === 'sidebar.right.pane.tab' || slot === 'sidebar.right.pane.tab.title'
       ? {
         ...declared,
+        ...(options.standaloneSidebar ? { scope: 'root' as const } : {}),
         inject: {
           hooks: {
             tabInfo: (_standard: unknown, context: unknown) => {
@@ -924,9 +1017,9 @@ export function createWorkbenchNativeAreaSlotRenderer(
         if (!entry.store || ownsNativeSidebar(entry)) return undefined
         // Nested SessionProvider (Subagent Chat) changes the store identity as
         // well as its hooks. Never substitute the Area's parent Session here.
-        const storeKey = entryScopes.get(entry) === 'root'
-          ? undefined
-          : scopeBinding?.key ?? `workbench-area:${options.scopeKey ?? 'unbound'}`
+        const storeKey = usesWorkbenchSidebarOccurrenceStore(entry)
+          ? `workbench-sidebar:${options.scopeKey ?? 'unbound'}:${scopeBinding?.key ?? ''}`
+          : entryScopes.get(entry) === 'root' ? undefined : scopeBinding?.key ?? `workbench-area:${options.scopeKey ?? 'unbound'}`
         let byScope = stores.get(entry)
         if (byScope === undefined) {
           byScope = new Map()
@@ -943,11 +1036,8 @@ export function createWorkbenchNativeAreaSlotRenderer(
       retainFactoryOccurrence,
       subscribeFactory: (name, listener) => slotApi.subscribeFactory?.(name, listener) ?? (() => {}),
       getFactoryVersion: name => slotApi.factoryVersion?.(name) ?? 0,
-      factoryOf: name => {
-        const definition = slotApi.factory?.(name)
-        return definition === undefined ? undefined : adaptedFactory(definition)
-      },
-      isFactoryLive: definition => live && (slotApi.isFactoryLive?.(factoryOrigins.get(definition) ?? definition) ?? false),
+      factoryOf,
+      isFactoryLive: definition => live && (slotApi.isFactoryLive?.(originalFactories.get(definition) ?? definition) ?? false),
       // The editor entry supplies DSH's global standard kit.  The Area scope
       // below remains the only source of Session identity.
       root: source({
@@ -964,7 +1054,7 @@ export function createWorkbenchNativeAreaSlotRenderer(
     return host
   }
 
-  return {
+  const nativeArea = {
     render(slot: string, owner: object, options?: RenderOpts & Partial<HocRenderOpts>): ReactNode {
       if (!live || forbidden.has(slot)) return options?.fallback ?? null
       const host = hostFor(slot)
@@ -988,12 +1078,20 @@ export function createWorkbenchNativeAreaSlotRenderer(
     hasFactorySlot(name: string, slot: string): boolean {
       return slotApi.factory?.(name)?.slots?.[slot] !== undefined
     },
+    renderCompactionPreview(visible: boolean): ReactNode {
+      return compaction && <WorkbenchCompactionPreview store={compaction} visible={visible} renderBody={(occurrence, fallback) =>
+        nativeArea.render('sidebar.right.pane.tab', {}, { entryKey: workbenchCompactionEntryKey, hookContext: occurrence, fallback })} />
+    },
     dispose() {
       if (!live) return
       live = false
+      compaction?.close()
       composerOwnership.dispose()
+      commandKeyboards.clear()
+      commandMenus.clear()
       clearStores()
-      roots.clear(); adapted.clear(); adaptedAreaEntries.clear(); adaptedAgentPresetEntries.clear(); denied.clear(); factoryCopies.clear(); factoryOrigins.clear()
+      roots.clear(); adapted.clear(); adaptedAreaEntries.clear(); adaptedAgentPresetEntries.clear(); denied.clear()
     },
   }
+  return nativeArea
 }

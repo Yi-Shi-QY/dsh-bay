@@ -31,8 +31,15 @@ describe('Workbench LAN share gateway', () => {
     if (gatewayHost === undefined) return
     let seenOwnerCookie = ''
     const upstreamServer=createServer(async (request: IncomingMessage, response: ServerResponse) => {
+      if (request.url?.startsWith('/?token=')) {
+        response.writeHead(303, { location: '/', 'set-cookie': 'dsh-owner=owner-value; HttpOnly' })
+        response.end(); return
+      }
+      if (request.url?.startsWith('/workbench?') && request.headers.cookie !== 'dsh-owner=owner-value') {
+        response.writeHead(401); response.end(); return
+      }
       if (request.url?.startsWith('/workbench?workbench=')) {
-        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'set-cookie': ['dsh-owner=owner-value; HttpOnly'] })
+        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
         response.end('<!doctype html><html data-workbench-document="v1"><head></head><body><div id="root"></div></body></html>')
         return
       }
@@ -129,9 +136,16 @@ describe('Workbench LAN share gateway', () => {
     // DSH's web server runs the `compression` middleware: it gzips whenever
     // the request accepts gzip, exactly like a browser reload does.
     const upstreamServer = createServer((request, response) => {
+      if (request.url?.startsWith('/?token=')) {
+        response.writeHead(303, { location: '/', 'set-cookie': 'dsh-owner=owner-value; HttpOnly' })
+        response.end(); return
+      }
+      if (request.url?.startsWith('/workbench?') && request.headers.cookie !== 'dsh-owner=owner-value') {
+        response.writeHead(401); response.end(); return
+      }
       const accepts = String(request.headers['accept-encoding'] ?? '')
       encodings.push(accepts)
-      const headers: Record<string, string | string[]> = { 'content-type': 'text/html; charset=utf-8', 'set-cookie': ['dsh-owner=owner-value; HttpOnly'] }
+      const headers: Record<string, string | string[]> = { 'content-type': 'text/html; charset=utf-8' }
       if (/gzip/u.test(accepts)) { response.writeHead(200, { ...headers, 'content-encoding': 'gzip' }); response.end(gzipSync(page)); return }
       response.writeHead(200, headers); response.end(page)
     })
@@ -171,8 +185,15 @@ describe('Workbench LAN share gateway', () => {
     const gatewayHost = selectPrivateIPv4()
     if (gatewayHost === undefined) return
     const file = await fileAccessFixture()
-    const upstreamServer = createServer((_request, response) => {
-      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'dsh-owner=owner-value; HttpOnly' })
+    const upstreamServer = createServer((request, response) => {
+      if (request.url?.startsWith('/?token=')) {
+        response.writeHead(303, { location: '/', 'set-cookie': 'dsh-owner=owner-value; HttpOnly' })
+        response.end(); return
+      }
+      if (request.url?.startsWith('/workbench?') && request.headers.cookie !== 'dsh-owner=owner-value') {
+        response.writeHead(401); response.end(); return
+      }
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
       response.end('<!doctype html><html data-workbench-document="v1"><head></head><body>workbench</body></html>')
     })
     const upstream = await listen(upstreamServer)

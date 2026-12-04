@@ -1,5 +1,7 @@
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { connect } from 'node:net'
 import { WebSocket, WebSocketServer } from 'ws'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createWorkbenchOwnerGateway } from '../src/host-workbench-owner-gateway.ts'
@@ -14,11 +16,16 @@ afterEach(async () => { for (const dispose of cleanups.splice(0).reverse()) awai
 async function setup(withCollaboration = true) {
   const file = await fileAccessFixture(); cleanups.push(() => file.dispose())
   const received: { path: string; cookie: string; access: string }[] = []
+  const ownerRequests: { path: string; cookie: string | null; access: string | null }[] = []
   let receivedChunk!: () => void
   const firstChunk = new Promise<void>(resolve => { receivedChunk = resolve })
   const upstream = createServer(async (request, response) => {
+    if (request.url?.startsWith('/?token=')) {
+      response.writeHead(303, { location: '/', 'set-cookie': 'dsh-owner=private-owner-cookie; HttpOnly' })
+      response.end(); return
+    }
     if (request.url?.startsWith('/workbench?')) {
-      response.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'dsh-owner=private-owner-cookie; HttpOnly' })
+      response.writeHead(request.headers.cookie === 'dsh-owner=private-owner-cookie' ? 200 : 401, { 'content-type': 'text/html' })
       response.end('<html><head></head><body>OWNER PRIVATE SNAPSHOT</body></html>'); return
     }
     received.push({ path: request.url!, cookie: request.headers.cookie ?? '', access: String(request.headers['x-bay-access'] ?? '') })
@@ -40,6 +47,13 @@ async function setup(withCollaboration = true) {
     renderDocument: vi.fn(async () => '<html data-workbench-document="v1"><head><script>nativeBoot()</script></head><body>scoped native document</body></html>'),
     bootstrap: vi.fn(() => ({ type: 'baseline', owner: false, grants: [] })),
     handleHttp: vi.fn(async (request: Request, context: any) => Response.json({ actor: context.actor, workbenchId: context.workbenchId, authorization: request.headers.get('authorization') })),
+    handleOwnerWorkbenchHttp: vi.fn(async (request: Request) => {
+      ownerRequests.push({ path: new URL(request.url).pathname, cookie: request.headers.get('cookie'), access: request.headers.get('x-bay-access') })
+      if (request.body === null) return new Response(null, { status: 400 })
+      let length = 0
+      for await (const chunk of request.body) { length += chunk.length; receivedChunk() }
+      return Response.json({ length }, { headers: { 'set-cookie': 'should-not-leak=value' } })
+    }),
     handleUpgrade: vi.fn((request, socket, head, context, authorize) => wss.handleUpgrade(request, socket, head, ws => {
       ws.send(JSON.stringify({ actor: context.actor, workbenchId: context.workbenchId, path: request.url }))
       ws.on('message', bytes => { const frame = JSON.parse(bytes.toString()); try { authorize(frame.endpoint, {}, frame.phase); ws.send('allowed') } catch { ws.send('denied') } })
@@ -72,7 +86,7 @@ async function setup(withCollaboration = true) {
     body: JSON.stringify({ type: 'client-request', rpcId: 'rpc', method: 'workbench-window/' + action, payload }),
   })
   const prompt = (proof: string) => fetch(origin + '/api/session/prompt', { method: 'POST', headers: { cookie, 'x-bay-page': proof, authorization: 'forged-owner', 'x-bay-access': 'forged-access' }, body: '{}' })
-  return { ...file, native, upstream, gateway, controller, collaboration, prepared, opened, origin, cookie, exchange, page, rpc, prompt, received, firstChunk, share }
+  return { ...file, native, upstream, gateway, controller, collaboration, prepared, opened, origin, cookie, exchange, page, rpc, prompt, received, ownerRequests, firstChunk, share }
 }
 
 it('exchanges a real file Workbench lease for a scoped origin without exposing upstream credentials or owner bootstrap', async () => {
@@ -140,7 +154,7 @@ it('checks page ownership for every logical WebSocket request, including a pre-a
   ws.close()
 })
 
-it('streams package upload before the whole body arrives and sets only the Host-owned scope credential', async () => {
+it('streams package uploads through the in-process DSH route with only the Host-owned scope credential', async () => {
   const f = await setup(), page = await f.page(), pageId = randomUUID()
   await f.rpc('attach', { closeToken: page.view.closeToken, pageId }, page.proof)
   await f.rpc('ready', { windowId: page.view.windowId, closeToken: page.view.closeToken, pageId }, page.proof)
@@ -152,7 +166,33 @@ it('streams package upload before the whole body arrives and sets only the Host-
   const response = await fetch(f.origin + '/api/workbench/complete/v5/upload', { method: 'POST', headers: { cookie: f.cookie, 'x-bay-page': page.proof, 'x-bay-access': 'forged' }, body, duplex: 'half' } as RequestInit)
   expect(await response.json()).toEqual({ length: 3072 })
   expect(response.headers.get('set-cookie')).toBeNull()
-  expect(f.received).toEqual([{ path: '/api/workbench/complete/v5/upload', cookie: 'dsh-owner=private-owner-cookie', access: page.view.closeToken }])
+  expect(f.ownerRequests).toEqual([{ path: '/api/workbench/complete/v5/upload', cookie: null, access: page.view.closeToken }])
+  expect(f.received).toEqual([])
+})
+
+it('keeps the directory available after the HTTP upstream disappears and an upgrade connection fails', async () => {
+  const f = await setup(), page = await f.page()
+  const pageId = randomUUID()
+  await f.rpc('attach', { closeToken: page.view.closeToken, pageId }, page.proof)
+  const directory = () => fetch(f.origin + '/api/workbench/directory/v1', {
+    method: 'POST', headers: { cookie: f.cookie, 'x-bay-page': page.proof }, body: '{}',
+  })
+  const origin = new URL(f.origin)
+  f.native.handleUpgrade.mockImplementationOnce((_request, socket) => {
+    setImmediate(() => socket.emit('error', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })))
+  })
+  const socket = connect(Number(origin.port), origin.hostname)
+  socket.on('error', () => {})
+  await once(socket, 'connect')
+  const closed = new Promise<void>(resolve => socket.once('close', resolve))
+  socket.write(`GET /api/remote.mux?bay-page=${page.proof} HTTP/1.1\r\nHost: ${origin.host}\r\nCookie: ${f.cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`)
+  await closed
+  expect(f.native.handleUpgrade).toHaveBeenCalledTimes(1)
+  expect((await directory()).status).toBe(200)
+  await new Promise<void>(resolve => { f.upstream.closeAllConnections(); f.upstream.close(() => resolve()) })
+  expect((await directory()).status).toBe(200)
+  expect(f.ownerRequests).toHaveLength(2)
+  expect(f.received).toEqual([])
 })
 
 it('connects the browser owner to the same shared-control session as LAN participants', async () => {

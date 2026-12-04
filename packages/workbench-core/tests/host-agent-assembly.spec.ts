@@ -11,14 +11,14 @@ import type { HostWorkbenchDirectory } from '../src/host-workbench-directory.ts'
 import { HostAgentKit } from '../src/host-agent-kit.ts'
 import { installAgentKitBinder } from '../src/host-agent-kit-binder.ts'
 import { presetUses } from '../src/host-agent-assembly-service.ts'
-import { withWorkbenchExecutionOrigin } from '../src/host-workbench-native-access.ts'
+import { currentWorkbenchExecutionOrigin, withWorkbenchExecutionOrigin } from '../src/host-workbench-native-access.ts'
 
 const temps: string[] = []
 afterEach(() => { for (const folder of temps.splice(0)) rmSync(folder, { recursive: true, force: true }) })
 
 const definition = (overrides: Partial<WorkbenchAgentDefinitionV1> = {}): WorkbenchAgentDefinitionV1 => ({
-  schemaVersion: 1, agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard',
-  tools: ['workbench.quote.lookup'], skills: [], blocks: ['tool-fs', 'tool-shell'], guestAccess: 'none', revision: 1,
+  schemaVersion: 2, agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard',
+  tools: ['workbench.quote.lookup'], skills: [], blocks: ['tool-fs', 'tool-shell'], revision: 1,
   origin: { kind: 'manual' }, updatedAt: '2026-11-15T00:00:00.000Z', ...overrides,
 })
 
@@ -45,15 +45,15 @@ function directory(workbenchIds: readonly string[] = ['main']) {
   return { fake: fake as unknown as HostWorkbenchDirectory, roots, active, writer: fake.writeAgentDefinition, write }
 }
 
-const input = { workbenchId: 'main', agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard' as const, tools: ['workbench.quote.lookup'], skills: [], blocks: ['tool-fs'], guestAccess: 'none' as const }
+const input = { workbenchId: 'main', agentId: 'quote-assistant', name: '报价助手', description: '处理报价单', basePreset: 'standard' as const, tools: ['workbench.quote.lookup'], skills: [], blocks: ['tool-fs'] }
 /** A kit whose `quote` extension executes `quote.lookup` and ships the `quote.flow` skill. */
 function kit() {
   const value = new HostAgentKit()
   const execute = vi.fn(async (args: unknown) => ({ echoed: args }))
   const dispose = value.register({ moduleId: 'workbench.quote',
-    tools: [{ id: 'workbench.quote.lookup', description: '查询报价', input: { type: 'object' }, effect: 'read', execute },
-      { id: 'workbench.quote.write', description: '改报价', input: { type: 'object' }, effect: 'write', execute }],
-    skills: [{ id: 'workbench.quote.flow', description: '报价流程', content: '# 报价流程\n先查再改。' }] })
+    tools: [{ id: 'workbench.quote.lookup', version: '1.0.0', description: '查询报价', input: { type: 'object' }, effect: 'read', execute },
+      { id: 'workbench.quote.write', version: '1.0.0', description: '改报价', input: { type: 'object' }, effect: 'write', execute }],
+    skills: [{ id: 'workbench.quote.flow', version: '1.0.0', description: '报价流程', content: '# 报价流程\n先查再改。' }] })
   return { value, execute, dispose }
 }
 
@@ -66,6 +66,9 @@ const registry = () => {
   })
   return { live, register }
 }
+
+const approveAndRegister = (store: HostAgentAssemblyStore, workbenchId = 'main', agentId = 'quote-assistant', revision = 1, capabilityIds = ['workbench.quote.lookup']) =>
+  store.approveAndRegisterRevision(workbenchId, agentId, revision, capabilityIds)
 
 it('rejects a definition whose blocks do not belong to its base preset', () => {
   const problems = agentDefinitionProblems(definition({ basePreset: 'minimal', blocks: ['tool-shell'] }), new Set(['workbench.quote.lookup']))
@@ -85,11 +88,11 @@ it('saves each revision as its own file and registers only the revision a person
   expect(second.definition.revision).toBe(2)
   expect(presets.register).not.toHaveBeenCalled()
   expect(fixture.writer).toHaveBeenCalledWith('main', 'quote-assistant', 2, expect.objectContaining({ revision: 2 }))
-  await store.registerRevision('main', 'quote-assistant', 1)
+  await approveAndRegister(store)
   expect([...presets.live]).toEqual(['bay:main:quote-assistant@1'])
   expect(store.list('main').map(row => [row.definition.name, row.definition.revision, row.status])).toEqual([['报价助手', 1, 'registered'], ['报价助手二版', 2, 'saved']])
   const selection = JSON.parse(readFileSync(path.join(fixture.roots.get('main')!, '.dshbay', 'agents', 'selection.json'), 'utf8'))
-  expect(selection.registered).toEqual([{ agentId: 'quote-assistant', revision: 1 }])
+  expect(selection.registered).toEqual([{ agentId: 'quote-assistant', revision: 1, capabilities: [{ id: 'workbench.quote.lookup', version: '1.0.0', kind: 'tool' }] }])
   await store.dispose()
 
   // A new Host replays the stored choice.
@@ -106,8 +109,8 @@ it('serializes concurrent registration changes for one workbench', async () => {
   const store = new HostAgentAssemblyStore(fixture.fake, presets, kit().value)
   await store.save(input)
   const [first, second] = await Promise.all([
-    store.registerRevision('main', 'quote-assistant', 1),
-    store.registerRevision('main', 'quote-assistant', 1),
+    approveAndRegister(store),
+    approveAndRegister(store),
   ])
   expect(first.status).toBe('registered')
   expect(second.status).toBe('registered')
@@ -121,7 +124,7 @@ it('reports sessions that still use a revision when it is unregistered', async (
   const presets = registry()
   const store = new HostAgentAssemblyStore(fixture.fake, presets, kit().value)
   await store.save(input)
-  await store.registerRevision('main', 'quote-assistant', 1)
+  await approveAndRegister(store)
   store.sessionsUsing = (_id, presetId) => presetId === 'bay:main:quote-assistant@1' ? [{ sessionKey: 's1', title: '报价对话', role: 'user' }] : []
   const result = await store.unregisterRevision('main', 'quote-assistant', 1)
   expect(result.sessions.map(row => row.title)).toEqual(['报价对话'])
@@ -130,20 +133,20 @@ it('reports sessions that still use a revision when it is unregistered', async (
   await store.dispose()
 })
 
-it('offers assembled agents only inside their workbench and hides guest-blocked ones from guests', async () => {
+it('offers assembled agents only inside their workbench and hides all of them from guests', async () => {
   const fixture = directory(['main', 'other'])
   const store = new HostAgentAssemblyStore(fixture.fake, registry(), kit().value)
   await store.save(input)
-  await store.save({ ...input, agentId: 'open-helper', guestAccess: 'read-only' })
-  await store.registerRevision('main', 'quote-assistant', 1)
-  await store.registerRevision('main', 'open-helper', 1)
+  await store.save({ ...input, agentId: 'open-helper' })
+  await approveAndRegister(store)
+  await approveAndRegister(store, 'main', 'open-helper')
   await store.save({ ...input, name: '未注册' })
   expect(store.offers('main', 'standard', false)).toBe(true)
   expect(store.offers('main', 'bay:main:quote-assistant@1', false)).toBe(true)
   expect(store.offers('main', 'bay:main:quote-assistant@2', false)).toBe(false)
   expect(store.offers('other', 'bay:main:quote-assistant@1', false)).toBe(false)
   expect(store.offers('main', 'bay:main:quote-assistant@1', true)).toBe(false)
-  expect(store.offers('main', 'bay:main:open-helper@1', true)).toBe(true)
+  expect(store.offers('main', 'bay:main:open-helper@1', true)).toBe(false)
   await store.dispose()
 })
 
@@ -164,7 +167,7 @@ it('carries agents through a template bundle and only suggests the packaged choi
   const sourceStore = new HostAgentAssemblyStore(source.fake, registry(), kit().value)
   await sourceStore.save(input)
   await sourceStore.save({ ...input, name: '报价助手二版' })
-  await sourceStore.registerRevision('main', 'quote-assistant', 2)
+  await approveAndRegister(sourceStore, 'main', 'quote-assistant', 2)
   const bundle = JSON.parse(JSON.stringify(sourceStore.portable('main')))
   expect(() => validatePortableAgents(bundle)).not.toThrow()
   expect(bundle.registered).toEqual([{ agentId: 'quote-assistant', revision: 2 }])
@@ -179,7 +182,7 @@ it('carries agents through a template bundle and only suggests the packaged choi
   // A retry after a crash writes nothing twice and still registers nothing.
   await targetStore.importPortable('imported', bundle, 'template-unsigned')
   expect(presets.live.size).toBe(0)
-  await targetStore.registerRevision('imported', 'quote-assistant', 2)
+  await approveAndRegister(targetStore, 'imported', 'quote-assistant', 2)
   expect([...presets.live]).toEqual(['bay:imported:quote-assistant@2'])
   await targetStore.dispose()
 
@@ -212,9 +215,34 @@ it('refuses to register a revision whose tools have no Host executor and registe
   fixture.write('main', 'selection.json', { schemaVersion: 1, registered: [{ agentId: 'quote-assistant', revision: 1 }] })
   await store.restore()
   expect(presets.live.size).toBe(0)
-  empty.register({ moduleId: 'workbench.quote', tools: [{ id: 'workbench.quote.lookup', description: 'x', input: { type: 'object' }, effect: 'read', execute: async () => 1 }] })
+  empty.register({ moduleId: 'workbench.quote', tools: [{ id: 'workbench.quote.lookup', version: '1.0.0', description: 'x', input: { type: 'object' }, effect: 'read', execute: async () => 1 }] })
   await store.restore()
   expect([...presets.live]).toEqual(['bay:main:quote-assistant@1'])
+  expect(store.binding('bay:main:quote-assistant@1')?.approvedCapabilities).toEqual([])
+  await store.dispose()
+})
+
+it('requires explicit reapproval when an executor version changes', async () => {
+  const fixture = directory()
+  const presets = registry()
+  const kitted = kit()
+  const store = new HostAgentAssemblyStore(fixture.fake, presets, kitted.value)
+  await store.save(input)
+  await approveAndRegister(store)
+
+  kitted.dispose()
+  kitted.value.register({ moduleId: 'workbench.quote', tools: [{ id: 'workbench.quote.lookup', version: '2.0.0', description: 'v2', input: { type: 'object' }, effect: 'read', execute: async () => 'v2' }] })
+  await store.refreshAvailability()
+  expect(store.list('main')[0]).toMatchObject({ status: 'registered', pendingCapabilities: ['workbench.quote.lookup'] })
+  expect(store.binding('bay:main:quote-assistant@1')?.approvedCapabilities).toEqual([])
+
+  await store.registerRevision('main', 'quote-assistant', 1)
+  expect(store.binding('bay:main:quote-assistant@1')?.approvedCapabilities).toEqual([])
+
+  await approveAndRegister(store, 'main', 'quote-assistant', 1)
+  expect(store.binding('bay:main:quote-assistant@1')?.approvedCapabilities).toEqual([
+    { id: 'workbench.quote.lookup', version: '2.0.0', kind: 'tool' },
+  ])
   await store.dispose()
 })
 
@@ -224,7 +252,7 @@ it('withdraws a registered revision when its Host executor disappears and replay
   const kitted = kit()
   const store = new HostAgentAssemblyStore(fixture.fake, presets, kitted.value)
   await store.save(input)
-  await store.registerRevision('main', 'quote-assistant', 1)
+  await approveAndRegister(store)
   expect(store.list('main')[0]).toMatchObject({ status: 'registered' })
 
   kitted.dispose()
@@ -234,7 +262,7 @@ it('withdraws a registered revision when its Host executor disappears and replay
 
   await store.restore()
   expect(presets.live.size).toBe(0)
-  kitted.value.register({ moduleId: 'workbench.quote', tools: [{ id: 'workbench.quote.lookup', description: 'x', input: { type: 'object' }, effect: 'read', execute: async () => 1 }] })
+  kitted.value.register({ moduleId: 'workbench.quote', tools: [{ id: 'workbench.quote.lookup', version: '1.0.0', description: 'x', input: { type: 'object' }, effect: 'read', execute: async () => 1 }] })
   await store.restore()
   expect([...presets.live]).toEqual(['bay:main:quote-assistant@1'])
   await store.dispose()
@@ -242,33 +270,39 @@ it('withdraws a registered revision when its Host executor disappears and replay
 
 it('rejects a stored definition instead of repairing it', () => {
   expect(() => parseAgentDefinition({ ...definition(), basePreset: 'huge' })).toThrow(/基础模式/)
-  expect(() => parseAgentDefinition({ ...definition(), guestAccess: 'all' })).toThrow(/访客/)
+  expect(parseAgentDefinition({ ...definition(), schemaVersion: 1, guestAccess: 'read-only' })).toMatchObject({ schemaVersion: 2, origin: { kind: 'manual' } })
+  expect(() => parseAgentDefinition({ ...definition(), guestAccess: 'all' })).toThrow(/未知/)
   expect(() => parseAgentDefinition({ ...definition(), tools: ['ok', 3] })).toThrow(/tools/)
   expect(() => parseAgentDefinition({ ...definition(), plugins: [] })).toThrow(/未知/)
   expect(() => parseAgentDefinition({ ...definition(), skills: ['workbench.quote.flow'] })).toThrow(/Skill/)
 })
 
-it('mounts only the selected tools and skills into the agent scope and keeps guests to the allowed effect', async () => {
+it('mounts only approved tools and skills into the agent scope and denies guests every extension tool', async () => {
   const fixture = directory()
   const kitted = kit()
   const store = new HostAgentAssemblyStore(fixture.fake, registry(), kitted.value)
-  await store.save({ ...input, blocks: ['tool-fs', 'skill'], tools: ['workbench.quote.lookup', 'workbench.quote.write', 'workbench.quote.flow'], skills: ['workbench.quote.flow'], guestAccess: 'read-only' })
-  await store.registerRevision('main', 'quote-assistant', 1)
+  await store.save({ ...input, blocks: ['tool-fs', 'skill'], tools: ['workbench.quote.lookup', 'workbench.quote.write', 'workbench.quote.flow'], skills: ['workbench.quote.flow'] })
+  await approveAndRegister(store, 'main', 'quote-assistant', 1, ['workbench.quote.lookup', 'workbench.quote.write', 'workbench.quote.flow'])
   const listeners = new Map<string, Function>()
   const tools: { name: string; execute: (args: unknown, exec: { signal: AbortSignal }) => Promise<unknown> }[] = []
   const skills: { name: string; content: string }[] = []
   const agent = { id: 'session-1', ctx: { tools: { register: (row: never) => { tools.push(row); return () => tools.splice(tools.indexOf(row), 1) } }, skills: { register: (row: never) => { skills.push(row); return () => skills.splice(skills.indexOf(row), 1) } } } }
   const ctx = { on: (event: string, listener: Function) => { listeners.set(event, listener); return () => listeners.delete(event) } }
-  const dispose = installAgentKitBinder(ctx as never, { kit: kitted.value, presets: { composedPreset: () => 'bay:main:quote-assistant@1' } as never, binding: id => store.binding(id) })
+  const dispose = installAgentKitBinder(ctx as never, { kit: kitted.value, presets: { composedPreset: () => 'bay:main:quote-assistant@1' } as never, binding: id => store.binding(id), ownsSession: () => true, authorizeInvocation: (workbenchId, sessionId) => currentWorkbenchExecutionOrigin()?.actor !== 'lan-guest' && workbenchId === 'main' && sessionId === 'session-1', subscribe: listener => store.subscribe(listener) })
   listeners.get('agent/created')!({ agent })
   expect(tools.map(row => row.name).sort()).toEqual(['workbench_quote_lookup', 'workbench_quote_write'])
   expect(skills.map(row => row.name)).toEqual(['workbench-quote-flow'])
   const signal = new AbortController().signal
   await expect(tools.find(row => row.name === 'workbench_quote_lookup')!.execute({ id: 1 }, { signal })).resolves.toEqual({ echoed: { id: 1 } })
+  const retainedExecute = tools.find(row => row.name === 'workbench_quote_lookup')!.execute
   expect(kitted.execute.mock.calls[0]![1]).toMatchObject({ workbenchId: 'main', agentId: 'quote-assistant', revision: 1, sessionId: 'session-1', guest: false })
   const guest = { accessId: 'g', workbenchId: 'main', actor: 'lan-guest' as const }
-  await expect(withWorkbenchExecutionOrigin(guest, () => tools.find(row => row.name === 'workbench_quote_write')!.execute({}, { signal }))).rejects.toThrow(/只读/)
-  await expect(withWorkbenchExecutionOrigin(guest, () => tools.find(row => row.name === 'workbench_quote_lookup')!.execute({}, { signal }))).resolves.toBeDefined()
+  await expect(withWorkbenchExecutionOrigin(guest, () => tools.find(row => row.name === 'workbench_quote_write')!.execute({}, { signal }))).rejects.toThrow(/授权/)
+  await expect(withWorkbenchExecutionOrigin(guest, () => tools.find(row => row.name === 'workbench_quote_lookup')!.execute({}, { signal }))).rejects.toThrow(/授权/)
+  const unregister = await store.unregisterRevision('main', 'quote-assistant', 1)
+  expect(unregister.row.status).toBe('saved')
+  await expect(retainedExecute({}, { signal })).rejects.toThrow(/授权/)
+  expect(tools).toEqual([])
   // A different preset gets nothing; switching away unmounts.
   listeners.get('agent-preset/selected')!('session-1', 'standard')
   expect(tools).toEqual([])
@@ -282,12 +316,12 @@ it('mounts a specialized preset when an ordinary live agent switches into it', a
   const kitted = kit()
   const store = new HostAgentAssemblyStore(fixture.fake, registry(), kitted.value)
   await store.save(input)
-  await store.registerRevision('main', 'quote-assistant', 1)
+  await approveAndRegister(store)
   const listeners = new Map<string, Function>()
   const tools: { name: string }[] = []
   const agent = { id: 'session-ordinary', ctx: { tools: { register: (row: { name: string }) => { tools.push(row); return () => tools.splice(tools.indexOf(row), 1) } }, skills: { register: () => () => {} } } }
   const ctx = { on: (event: string, listener: Function) => { listeners.set(event, listener); return () => listeners.delete(event) } }
-  const dispose = installAgentKitBinder(ctx as never, { kit: kitted.value, presets: { composedPreset: () => 'standard' } as never, binding: id => store.binding(id) })
+  const dispose = installAgentKitBinder(ctx as never, { kit: kitted.value, presets: { composedPreset: () => 'standard' } as never, binding: id => store.binding(id), ownsSession: () => true, authorizeInvocation: () => true })
   listeners.get('agent/created')!({ agent })
   expect(tools).toEqual([])
   listeners.get('agent-preset/selected')!('session-ordinary', 'bay:main:quote-assistant@1')
@@ -303,18 +337,18 @@ it('withdraws and remounts existing agents when an executor is replaced', async 
   const kitted = kit()
   const store = new HostAgentAssemblyStore(fixture.fake, registry(), kitted.value)
   await store.save(input)
-  await store.registerRevision('main', 'quote-assistant', 1)
+  await approveAndRegister(store)
   const listeners = new Map<string, Function>()
   const tools: { name: string; execute: (args: unknown, exec: { signal: AbortSignal }) => Promise<unknown> }[] = []
   const agent = { id: 'session-hotplug', ctx: { tools: { register: (row: never) => { tools.push(row); return () => tools.splice(tools.indexOf(row), 1) } }, skills: { register: () => () => {} } } }
   const ctx = { on: (event: string, listener: Function) => { listeners.set(event, listener); return () => listeners.delete(event) } }
-  const dispose = installAgentKitBinder(ctx as never, { kit: kitted.value, presets: { composedPreset: () => 'bay:main:quote-assistant@1' } as never, binding: id => store.binding(id) })
+  const dispose = installAgentKitBinder(ctx as never, { kit: kitted.value, presets: { composedPreset: () => 'bay:main:quote-assistant@1' } as never, binding: id => store.binding(id), ownsSession: () => true, authorizeInvocation: () => true })
   listeners.get('agent/created')!({ agent })
   expect(tools.map(row => row.name)).toContain('workbench_quote_lookup')
   kitted.dispose()
   expect(tools).toEqual([])
   const replacement = vi.fn(async (args: unknown) => ({ replacement: args }))
-  kitted.value.register({ moduleId: 'workbench.quote', tools: [{ id: 'workbench.quote.lookup', description: '鏌ヨ鎶ヤ环', input: { type: 'object' }, effect: 'read', execute: replacement }] })
+  kitted.value.register({ moduleId: 'workbench.quote', tools: [{ id: 'workbench.quote.lookup', version: '1.0.0', description: '鏌ヨ鎶ヤ环', input: { type: 'object' }, effect: 'read', execute: replacement }] })
   expect(tools.map(row => row.name)).toEqual(['workbench_quote_lookup'])
   await expect(tools[0]!.execute({ id: 2 }, { signal: new AbortController().signal })).resolves.toEqual({ replacement: { id: 2 } })
   expect(replacement).toHaveBeenCalled()
@@ -328,7 +362,7 @@ it('purges registered presets when their workbench is permanently removed', asyn
   const kitted = kit()
   const store = new HostAgentAssemblyStore(fixture.fake, presets, kitted.value)
   await store.save(input)
-  await store.registerRevision('main', 'quote-assistant', 1)
+  await approveAndRegister(store)
   expect(presets.live.size).toBe(1)
   fixture.active.delete('main')
   await store.pruneDeletedWorkbenches()

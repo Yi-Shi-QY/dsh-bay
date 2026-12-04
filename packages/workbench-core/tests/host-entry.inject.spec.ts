@@ -32,7 +32,6 @@ describe('Core Host entry service injection', () => {
     expect(inject).toContain('connection')
     let rpcHandler: ((endpoint: string, payload: unknown) => unknown) | undefined
     const connection = {
-      authenticatedUrl: (url: string) => { const target = new URL(url); target.searchParams.set('token', 'test'); return target.href },
       rpc: {
         handle: vi.fn((_channel: string, handler: typeof rpcHandler) => { rpcHandler = handler; return vi.fn() }),
         intercept: vi.fn((_channel: string, _matches: unknown, handler: typeof rpcHandler) => { rpcHandler = handler; return vi.fn() }),
@@ -42,12 +41,16 @@ describe('Core Host entry service injection', () => {
     const settings = { describe: () => [{ ns: 'workbench-layout', value: { workbenches: { 'workbench-a': {} } } }] }
     const webServer = { getOrigin: () => 'http://127.0.0.1:4200' }
     const fixture = await fileAccessFixture()
+    const emit = vi.fn((_server: unknown, _event: string, baseUrl: string, entries: { url: string }[]) => {
+      entries.push({ url: new URL('/?token=test', baseUrl).href })
+    })
     const rootGet = vi.fn((name: string) => name === 'connection' ? connection : name === 'settings' ? settings : name === 'workbenchNativeAccess' ? {} : name === 'workbenchAccessHost' ? fixture.access : undefined)
     const ctx = {
       get: rootGet,
       provide: vi.fn(),
       effect: vi.fn(),
-      inject: vi.fn((_names: readonly string[], callback: (child: { get(name: string, strict?: boolean): unknown }) => unknown) => callback({
+      inject: vi.fn((_names: readonly string[], callback: (child: { get(name: string, strict?: boolean): unknown; emit: typeof emit }) => unknown) => callback({
+        emit,
         get: (name: string, strict?: boolean) => {
           if (name === 'webServer') return webServer
           if (name === 'connection') return connection
@@ -56,11 +59,16 @@ describe('Core Host entry service injection', () => {
       })),
     }
 
-    apply(ctx as never)
-
-    expect(connection.rpc.intercept).toHaveBeenCalledWith('/api', expect.any(Function), expect.any(Function))
-    expect(typeof rpcHandler).toBe('function')
-    expect(connection.fetch.register).toHaveBeenCalledTimes(11)
-    await fixture.dispose()
+    try {
+      apply(ctx as never)
+      expect(connection.rpc.intercept).toHaveBeenCalledWith('/api', expect.any(Function), expect.any(Function))
+      expect(connection.fetch.register).toHaveBeenCalledTimes(11)
+      expect(await rpcHandler?.('workbench-window/prepare', { workbenchId: 'workbench-a' })).toMatchObject({ ok: true })
+      expect(emit).toHaveBeenCalledWith(webServer, 'webserver/entry-url', 'http://127.0.0.1:4200/', expect.any(Array))
+    } finally {
+      const dispose = ctx.inject.mock.results[0]?.value
+      if (typeof dispose === 'function') dispose()
+      await fixture.dispose()
+    }
   })
 })

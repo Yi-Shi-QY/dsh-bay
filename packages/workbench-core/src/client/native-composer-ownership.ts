@@ -84,7 +84,7 @@ function editorOwnership(editor: NativeEditor): Ownership {
 export function createNativeComposerOwnership() {
   const wrappers = new Map<object, { value: unknown; dispose(): void }>()
   return {
-    keyboard(input: unknown): unknown {
+    keyboard(input: unknown, handleSubmit?: (keyboard: object) => boolean, handlePick?: () => boolean): unknown {
       if (!input || typeof input !== 'object') return input
       const cached = wrappers.get(input)
       if (cached) return cached.value
@@ -122,7 +122,15 @@ export function createNativeComposerOwnership() {
         if (key === 'editor') return scopedEditor
         const member = Reflect.get(target, key, target)
         if (typeof member !== 'function') return member
-        if (!keyboardMethods.has(key)) keyboardMethods.set(key, member.bind(target))
+        if (!keyboardMethods.has(key)) {
+          if (key === 'submit' && handleSubmit) keyboardMethods.set(key, (...args: unknown[]) => {
+            if (handleSubmit?.(target)) return
+            member.apply(target, args)
+          })
+          else if (key === 'arbitrate' && handlePick) keyboardMethods.set(key, (gesture: string, composing: boolean) =>
+            !composing && (gesture === 'enter' || gesture === 'tab') && handlePick() ? 'pick-highlighted' : member.call(target, gesture, composing))
+          else keyboardMethods.set(key, member.bind(target))
+        }
         return keyboardMethods.get(key)
       } })
       wrappers.set(input, { value, dispose() {

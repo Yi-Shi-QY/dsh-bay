@@ -18,13 +18,15 @@ import { createFloatingWorkspaceRuntime, floatingInstanceKey } from '../client/f
 import { connectFloatingUiPreferences } from '../client/floating-ui-preferences.ts'
 import { installNativeAutomaticIsolation } from '../client/native-automatic-isolation.tsx'
 import { closeWorkbenchNative } from '../client/native-sidebar-area-editor.tsx'
+import { isBuiltinWorkbenchSidebarProjection, readWorkbenchSidebarCatalog, withWorkbenchNativeSidebarIcon } from '../client/sidebar-compatibility.ts'
+import { installWorkbenchWebPreviewNavigation, installWorkbenchWebPreviewRegistration } from '../client/sidebar-origin-bridge.ts'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type { ISessions, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type {} from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -36,7 +38,6 @@ import { createAreaSessionCreator } from '../client/session-placement.ts'
 import { getWorkbenchClientSessions } from '../client/session-service.ts'
 import { createWorkbenchSettingsScope, type SettingsScope } from '../client/workbench-settings-contracts.ts'
 import { createFileWorkbenchSettings } from '../client/file-workbench-settings.ts'
-import { createWorkbenchCompleteClient } from '../client/workbench-complete.ts'
 import type { WorkbenchEditorCatalog, WorkbenchEditorCatalogRow } from './catalog.ts'
 import { decodeWorkbenchSettingsV4, type WorkbenchSettingsV4 } from './persistence.ts'
 import { createProjectNeutralFrameSettings, type WorkbenchDirectoryContextPatch } from './frame-settings-adapter.ts'
@@ -57,6 +58,7 @@ import type { WorkbenchSidebarHostActionsV1 } from './workbench-sidebar-browser.
 import { createWorkbenchFooterHost } from './workbench-footer-host.tsx'
 import { createWorkbenchOfficialAreaEditors } from '../client/official-area-editors.tsx'
 import { registerWorkbenchOfficialAreaEditors } from '../client/official-area-registrar.ts'
+import { installWorkbenchSidebarPages } from '../client/workbench-sidebar-pages.tsx'
 import {
   createWorkbenchCreatorInspectProvider,
   type WorkbenchCreatorInspectRegistryLike,
@@ -93,24 +95,35 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 }
 
 export const inject = [
-  'connection', 'slots', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession', 'configForms', 'modules', 'locale', 'conversation',
-  'remote', 'remote.session', 'remote.settings', 'remote.agentPresets', 'remote.pluginInventory', 'remote.pluginManager', 'remote.workspaceFiles', 'webTerminals', 'sidebarRight', 'sidebarRightTabs', 'shortcuts', 'resources', 'contextMenus', 'theme', 'uiConversation', 'cordisInspect',
+  'connection', 'slots', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus', 'configForms', 'modules', 'locale', 'conversation',
+  'remote', 'remote.session', 'remote.commands', 'remote.settings', 'remote.agentPresets', 'remote.pluginInventory', 'remote.pluginManager', 'remote.workspaceFiles', 'webTerminals', 'sidebarRight', 'sidebarRightTabs', 'shortcuts', 'resources', 'contextMenus', 'theme', 'uiConversation', 'cordisInspect',
 ] as const
 
-function editorCatalogFor(ctx: ClientContext): WorkbenchEditorCatalog {
+function editorCatalogFor(ctx: ClientContext, sidebarAccess: boolean): WorkbenchEditorCatalog {
   let rootVersion = -1
   let sessionVersion = -1
+  let sidebarVersion = -1
+  let sidebarTitleVersion = -1
+  let sidebarDefinitions: ReturnType<ClientContext['sidebarRightTabs']['entries']> | undefined
   let rows: readonly WorkbenchEditorCatalogRow[] = []
   return {
     getSnapshot: () => {
       const nextRootVersion = ctx.slots.getVersion('workbench.editor.root')
       const nextSessionVersion = ctx.slots.getVersion('workbench.editor.session')
-      if (rootVersion !== nextRootVersion || sessionVersion !== nextSessionVersion) {
+      const nextSidebarVersion = ctx.slots.getVersion('sidebar.right.pane.tab')
+      const nextTitleVersion = ctx.slots.getVersion('sidebar.right.pane.tab.title')
+      const nextDefinitions = ctx.sidebarRightTabs?.entries()
+      if (rootVersion !== nextRootVersion || sessionVersion !== nextSessionVersion || sidebarVersion !== nextSidebarVersion
+        || sidebarTitleVersion !== nextTitleVersion || sidebarDefinitions !== nextDefinitions) {
         rootVersion = nextRootVersion
         sessionVersion = nextSessionVersion
+        sidebarVersion = nextSidebarVersion
+        sidebarTitleVersion = nextTitleVersion
+        sidebarDefinitions = nextDefinitions
         const entries = (scope: 'root' | 'session') => ctx.slots.entriesOfSlot(`workbench.editor.${scope}`)
           .map(entry => workbenchEditorCatalogRowFromSlotEntry(entry, scope))
-        rows = [...entries('session'), ...entries('root')]
+          .map(editor => sidebarAccess ? withWorkbenchNativeSidebarIcon(ctx, editor) : editor)
+        rows = [...entries('session'), ...entries('root'), ...(sidebarAccess ? readWorkbenchSidebarCatalog(ctx) : [])]
           .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id))
           .map(({ order: _order, ...row }) => row)
       }
@@ -119,7 +132,10 @@ function editorCatalogFor(ctx: ClientContext): WorkbenchEditorCatalog {
     subscribe(listener) {
       const offRoot = ctx.slots.subscribe('workbench.editor.root', listener)
       const offSession = ctx.slots.subscribe('workbench.editor.session', listener)
-      return () => { offRoot(); offSession() }
+      const offSidebar = ctx.slots.subscribe('sidebar.right.pane.tab', listener)
+      const offTitle = ctx.slots.subscribe('sidebar.right.pane.tab.title', listener)
+      const offDefinitions = ctx.sidebarRightTabs?.subscribe(listener)
+      return () => { offRoot(); offSession(); offSidebar(); offTitle(); offDefinitions?.() }
     },
   }
 }
@@ -160,7 +176,9 @@ export function applyWorkbenchCoreFoundation(
   modeController: WorkbenchModeControllerV1 = createWorkbenchModeController(),
   moduleManager?: WorkbenchModuleManagerV1,
   runtime?: WorkbenchCoreRuntimeV1,
-): { ready: () => Promise<void>; flush: () => Promise<boolean>; runtimeMetrics: { getSnapshot(): WorkbenchRuntimeMetricsSnapshotV1 }; floatingRuntime: ReturnType<typeof createFloatingWorkspaceRuntime>; bayAgent?: BayAgentControllerV1 } {
+): { ready: () => Promise<void>; startExtensionInventory: () => void; flush: () => Promise<boolean>; runtimeMetrics: { getSnapshot(): WorkbenchRuntimeMetricsSnapshotV1 }; floatingRuntime: ReturnType<typeof createFloatingWorkspaceRuntime>; bayAgent?: BayAgentControllerV1 } {
+  ctx.effect(() => installWorkbenchWebPreviewRegistration(ctx.sidebarRightTabs), 'workbench: web preview registration')
+  ctx.effect(() => installWorkbenchWebPreviewNavigation(ctx.sidebarRight), 'workbench: web preview navigation')
   const runtimeMetrics = createWorkbenchRuntimeMetrics()
   const floatingRuntime = createFloatingWorkspaceRuntime()
   // RC3 exposes the client Session controller through the Cordis service
@@ -338,7 +356,7 @@ export function applyWorkbenchCoreFoundation(
   directory.pickParentDirectory = async () => (await ctx.uiWorkspace.pickDirectory()) ?? undefined
   if (windowView === undefined) directory.checkCreateLocation = (parentPath, folderName) => fileSettings.request({ action: 'create-preflight', parentPath, folderName })
   directory.memoryRequest = fileSettings.request
-  directory.completeRequest = createWorkbenchCompleteClient().request
+  directory.supportsFullWorkbenchPackageImport = true
   directory.getAreaProjects = id => settings.getSnapshot().value?.workbenches[id]?.areaProjects ?? {}
   directory.getProjects = id => settings.getSnapshot().value?.workbenches[id]?.projects ?? {}
   directory.getProjectSessions = (id, projectId) => Object.values(settings.getSnapshot().value?.workbenches[id]?.sessionCatalog ?? {}).filter(entry => entry.projectId === projectId)
@@ -378,19 +396,22 @@ export function applyWorkbenchCoreFoundation(
     }
   }
   ctx.effect(() => installFloatingExitGuard(floatingRuntime), 'workbench: temporary content exit protection')
-  const slotEditorCatalog = editorCatalogFor(ctx)
+  const slotEditorCatalog = editorCatalogFor(ctx, collaborationMarker?.role !== 'participant' && !collaborationPage)
   const extensionRegistry = createWorkbenchExtensionRegistryV1({
     catalog: slotEditorCatalog,
     settings,
+    isBuiltinEditor: isBuiltinWorkbenchSidebarProjection,
     coreEditorIds: [
       'workbench.conversation.start', 'workbench.conversation', 'workbench.agent-trajectory',
       'workbench.workspace-files', 'workbench.document-preview', 'workbench.browser',
       'workbench.terminal', 'workbench.plan', 'workbench.changes-review',
       'workbench.subagent-chat', 'workbench.schedule-task', 'workbench.guide',
+      'workbench.browser.standalone', 'workbench.help',
     ],
     coreVersion: WORKBENCH_CORE_VERSION,
     dshGeneration: WORKBENCH_DSH_GENERATION,
-    readDshInventory: readWorkbenchCollaborationPageMarker()?.role === 'participant'
+    deferInventory: windowView !== undefined && !collaborationPage,
+    readDshInventory: collaborationMarker?.role === 'participant'
       ? async () => {
         const response = await workbenchFetch('/api/workbench/directory/v1', {
           method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
@@ -453,6 +474,7 @@ export function applyWorkbenchCoreFoundation(
     controlPlane = new WorkbenchControlPlane({
       settings: {
         getSnapshot: settings.getSnapshot,
+        subscribe: settings.subscribe,
         patch: async operation => {
           const result = await settings.patch(operation)
           if (result.status === 'committed') return { status: 'committed' as const, revision: result.revision }
@@ -542,6 +564,9 @@ export function applyWorkbenchCoreFoundation(
   // turn or the Area would show only a stale tab label and fallback body.
   const disposeOfficialAreaEditors = registerWorkbenchOfficialAreaEditors(ctx, officialAreaEditors)
   ctx.effect(() => disposeOfficialAreaEditors, 'workbench: official DSH Area editors')
+  if (collaborationMarker === undefined && !collaborationPage && windowView === undefined) {
+    ctx.effect(() => installWorkbenchSidebarPages(ctx, editorCatalog), 'workbench: pages in DSH sidebar')
+  }
   const settingsContext = windowView === undefined ? DESKTOP_SETTINGS_CONTEXT : { mode: 'browser-workbench' as const, workbenchId: windowView.workbenchId }
   let scopedSource: ReturnType<typeof settings.getSnapshot> | undefined
   let scopedSnapshot: ReturnType<typeof settings.getSnapshot>
@@ -769,6 +794,7 @@ export function applyWorkbenchCoreFoundation(
     floatingRuntime,
     bayAgent,
     ready: async () => { await fileSettings.refresh(); if (settings.getSnapshot().status !== 'ready') throw new Error('工作台目录快照尚未就绪。') },
+    startExtensionInventory: extensionRegistry.startInventory,
     flush: () => directory.flushBeforeLifecycleTransition!(),
     runtimeMetrics: Object.freeze({ getSnapshot: runtimeMetrics.getSnapshot }),
   }

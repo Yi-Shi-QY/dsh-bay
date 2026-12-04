@@ -11,7 +11,7 @@ export function WorkbenchEmptyArea({ editors, onSelect, onBrowse, onManage, trig
   onSelect(editor: WorkbenchEditorCatalogRow): void
   onBrowse(anchor: HTMLButtonElement): void
   onManage?: (() => void) | undefined
-  triggerRef: RefObject<HTMLButtonElement>
+  triggerRef: RefObject<HTMLButtonElement | null>
   expanded: boolean
   context?: WorkbenchEditorAvailabilityContextV1
   onSetProject?: (() => void) | undefined
@@ -38,12 +38,12 @@ export function WorkbenchEmptyArea({ editors, onSelect, onBrowse, onManage, trig
       <h3 className={css.heading}>{heading}</h3>
       {description ? <p className={css.description}>{description}</p> : null}
       {startEditor ? (() => { const presentation = resolveWorkbenchEditorPresentation(startEditor); const name = workbenchPageTitle(t, startEditor.id, startEditor.label); return <button type="button" className={css.primaryChoice} aria-label={t('page.addNamed', { name })} data-empty-editor={startEditor.id} onClick={() => onSelect(startEditor)}>
-        <span className={css.icon}><WorkbenchEditorIcon name={presentation.icon} iconSvg={presentation.iconSvg} /></span><span>{name}</span>
+        <span className={css.icon}><WorkbenchEditorIcon name={presentation.icon} iconSvg={presentation.iconSvg} nativeIcon={presentation.nativeIcon} /></span><span>{name}</span>
       </button> })() : null}
       {choices.length ? <div className={css.choices} role="group" aria-label={t('page.add')}>
         {choices.map(editor => { const presentation = resolveWorkbenchEditorPresentation(editor); const name = workbenchPageTitle(t, editor.id, editor.label); return <Tooltip key={editor.scope + ':' + editor.id} label={name} side="top" portal delayMs={250}>
           <button type="button" className={css.choice} aria-label={t('page.addNamed', { name })} data-empty-editor={editor.id} onClick={() => onSelect(editor)}>
-            <span className={css.icon}><WorkbenchEditorIcon name={presentation.icon} iconSvg={presentation.iconSvg} /></span><span className={css.label}>{name}</span>
+            <span className={css.icon}><WorkbenchEditorIcon name={presentation.icon} iconSvg={presentation.iconSvg} nativeIcon={presentation.nativeIcon} /></span><span className={css.label}>{name}</span>
           </button>
         </Tooltip> })}
         <Tooltip label={t('empty.more')} side="top" portal delayMs={250}><button ref={triggerRef} type="button" className={css.choice + ' ' + css.browse}

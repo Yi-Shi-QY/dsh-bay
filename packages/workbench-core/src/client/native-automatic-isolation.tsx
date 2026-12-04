@@ -11,6 +11,24 @@ export const originalWorkbenchAutomaticEntry = (entry: StoredEntry) => originals
 export function installNativeAutomaticIsolation(ctx: Context, mode: WorkbenchModeControllerV1) {
   const planReviewName = 'conversation.plan-review.actions' as keyof import('@deepseek-ai/dsh-client-ui-slots').SlotMap & string
   const composerBarName = 'conversation.composer.bar' as keyof import('@deepseek-ai/dsh-client-ui-slots').SlotMap & string
+  const headerActionsName = 'conversation.session.header.actions' as keyof import('@deepseek-ai/dsh-client-ui-slots').SlotMap & string
+
+  const disposeTerminalOpener = ctx.slots.inject(headerActionsName, () => {
+    const entry = ctx.slots.entriesOfSlot(headerActionsName).find(row => row.options.id === 'agent-terminals'
+      && (row.module ?? row.registrant) === '@deepseek-ai/dsh-client-ui-sidebar-terminal')
+    if (entry === undefined || originals.has(entry)) return () => {}
+    const Opener = entry.component as ComponentType<Record<string, unknown>>
+    function OfficialTerminalOpener(props: Record<string, unknown>) {
+      const state = useSyncExternalStore(mode.subscribe, mode.getSnapshot, mode.getSnapshot)
+      return state.mode === 'official' ? createElement(Opener, props) : null
+    }
+    const unregister = ctx.slots.register({ name: headerActionsName, ...entry.options, priority: (entry.options.priority ?? 0) - 1,
+      store: entry.store, locale: entry.locale, inject: entry.inject,
+    } as never, OfficialTerminalOpener as never)
+    const shadow = ctx.slots.entriesOfSlot(headerActionsName).find(row => row.component === OfficialTerminalOpener)
+    if (shadow) originals.set(shadow, entry)
+    return unregister
+  })
 
   const disposePlanReview = ctx.slots.inject(planReviewName, () => {
     const entry = ctx.slots.entriesOfSlot(planReviewName).find(row => row.options.id === '@deepseek-ai/dsh-client-ui-plan')
@@ -75,5 +93,5 @@ export function installNativeAutomaticIsolation(ctx: Context, mode: WorkbenchMod
     return () => { offMode(); remove() }
   })
 
-  return () => { disposeComposer(); disposePlanReview() }
+  return () => { disposeComposer(); disposePlanReview(); disposeTerminalOpener() }
 }

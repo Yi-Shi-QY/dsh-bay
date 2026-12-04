@@ -59,8 +59,24 @@ export function changeEditorMenuPreferences(value: EditorMenuPreferences | undef
   return current
 }
 
-export function editorMenuFolder(editor: WorkbenchEditorCatalogRow, preferences?: EditorMenuPreferences): { id: string; name: string; order: number } {
-  if (isBuiltinEditor(editor.id)) return { id: 'builtin', name: '官方内置', order: 0 }
+const officialEditorFolders = {
+  conversation: { id: 'builtin:conversation', name: '对话与 Agent', order: 0, labelKey: 'page.group.conversation' },
+  project: { id: 'builtin:project', name: '项目工具', order: 1, labelKey: 'page.group.project' },
+  general: { id: 'builtin:general', name: '通用工具', order: 2, labelKey: 'page.group.general' },
+} as const
+
+type OfficialEditorFolderLabel = (typeof officialEditorFolders)[keyof typeof officialEditorFolders]['labelKey']
+
+export function editorMenuFolder(editor: WorkbenchEditorCatalogRow, preferences?: EditorMenuPreferences): { id: string; name: string; order: number; labelKey?: OfficialEditorFolderLabel } {
+  if (isBuiltinEditor(editor.id)) {
+    switch (editor.id) {
+      case 'workbench.workspace-files': case 'workbench.terminal': case 'workbench.document-preview': case 'workbench.changes-review':
+        return officialEditorFolders.project
+      case 'workbench.browser.standalone': case 'workbench.help': case 'workbench.guide':
+        return officialEditorFolders.general
+      default: return officialEditorFolders.conversation
+    }
+  }
   const index = preferences?.folders.findIndex(folder => folder.id === preferences.assignments[editor.id]) ?? -1
   const folder = preferences?.folders[index]
   if (folder) return { id: 'custom:' + folder.id, name: folder.name, order: 10 + index }

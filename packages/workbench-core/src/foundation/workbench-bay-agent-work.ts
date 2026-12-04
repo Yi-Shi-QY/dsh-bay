@@ -1,10 +1,14 @@
-import type { WorkbenchBayAgentAdapter, WorkbenchBayAgentExecutionLeaseV1 } from './workbench-bay-agent-adapter.ts'
+import { renderWorkbenchBayAgentPromptContext, type WorkbenchBayAgentAdapter, type WorkbenchBayAgentExecutionLeaseV1 } from './workbench-bay-agent-adapter.ts'
 import type { WorkbenchControlPlaneSnapshotV1 } from './workbench-control-plane.ts'
+import type { WorkbenchMemoryPromptSource } from '../workbench-memory-contract.ts'
+import { renderBayToWorkerDirective } from '../workbench-agent-message-protocol.ts'
 
 /** Bay Agent's durable, Workbench-owned unit of intent. */
 export type BayAgentWorkItemStatusV1 =
   | 'proposed' | 'queued' | 'running' | 'waiting' | 'needs_input'
   | 'ready' | 'blocked' | 'failed' | 'completed' | 'stopped'
+
+export type BayAgentWorkItemPriority = 'low' | 'normal' | 'high'
 
 export interface BayAgentWorkItemV1 {
   importedFrom?: { workbenchId: string; status: BayAgentWorkItemStatusV1 }
@@ -19,6 +23,9 @@ export interface BayAgentWorkItemV1 {
   scope?: string
   inputs: readonly string[]
   successCriteria: readonly string[]
+  priority?: BayAgentWorkItemPriority
+  dependsOn?: readonly string[]
+  manualStart?: true
   status: BayAgentWorkItemStatusV1
   currentAssignmentId?: string
   createdAt: number
@@ -74,6 +81,7 @@ export type BayAgentOrchestrationEventKindV1 =
   | 'assignment.started'
   | 'assignment.progress'
   | 'assignment.report'
+  | 'scheduler.decision'
   | 'assignment.failed'
   | 'assignment.interrupted'
   | 'attention.opened'
@@ -170,7 +178,7 @@ export function portableBayAgentOrchestrationFromState(state: BayAgentWorkStateV
 export interface BayAgentOrchestrationProjectionV1 {
   workbenchId: string
   currentEventSeq: number
-  activeWorkItems: readonly Pick<BayAgentWorkItemV1, 'workItemId' | 'areaId' | 'objective' | 'status' | 'currentAssignmentId'>[]
+  activeWorkItems: readonly Pick<BayAgentWorkItemV1, 'workItemId' | 'areaId' | 'objective' | 'status' | 'currentAssignmentId' | 'priority' | 'dependsOn'>[]
   activeAssignments: readonly Pick<BayAgentAssignmentV1, 'assignmentId' | 'workItemId' | 'areaId' | 'runtimeName' | 'state' | 'reportState' | 'reportSummary'>[]
   openAttention: readonly BayAgentAttentionV1[]
   recentReports: readonly { eventId: string; seq: number; assignmentId?: string; workItemId?: string; state?: string; summary?: string; createdAt: number }[]
@@ -259,6 +267,8 @@ export interface BayAgentControllerSnapshotV1 {
   attention: readonly BayAgentAttentionV1[]
   orchestration: BayAgentOrchestrationProjectionV1
   error?: string
+  /** True when "bayAgentMode:on" is set in human.preferences. */
+  bayAgentMode?: boolean
   agentModes?: readonly { id: string; name: string; description?: string }[]
   /** Host-reported composition capabilities for the selectable Worker modes. */
   agentModeCapabilities?: readonly {
@@ -284,22 +294,60 @@ export interface BayAgentWorkStateV1 {
   checkpoint?: BayAgentOrchestrationCheckpointV1
 }
 
+export interface CreateBayAgentWorkItemInput {
+  areaId: string
+  objective: string
+  agentPreset?: string
+  workspaceId?: string
+  scope?: string
+  inputs?: readonly string[]
+  successCriteria?: readonly string[]
+  priority?: BayAgentWorkItemPriority
+  dependsOn?: readonly string[]
+  start?: boolean
+  manualStart?: true
+  requestId?: string
+}
+
+export interface CreateProjectTaskInput {
+  projectId: string
+  areaId: string
+  description: string
+  requestId: string
+  start: boolean
+}
+
+export interface CreateProjectTaskResult {
+  item: BayAgentWorkItemV1
+  startError?: string
+}
+
+export type BayAgentDispatchConstraint =
+  | { status: 'dependency-not-met'; unmetDependencies: readonly string[] }
+  | { status: 'cap-reached'; cap: number }
+
+export class BayAgentDispatchConstraintError extends Error {
+  constructor(readonly result: BayAgentDispatchConstraint) {
+    super(result.status === 'dependency-not-met'
+      ? 'work-item-dependency-not-met:' + result.unmetDependencies.join(',')
+      : 'concurrent-worker-cap-reached:' + result.cap)
+    this.name = 'BayAgentDispatchConstraintError'
+  }
+}
+
+export function maxConcurrentBayWorkers(preferences: readonly string[]): number {
+  const match = preferences.find(value => /^maxConcurrentWorkers:\d+$/iu.test(value))
+  return match === undefined ? 3 : Math.min(10, Math.max(1, Number(match.split(':')[1])))
+}
+
 export interface BayAgentControllerV1 {
   readonly runtime: BayAgentWorkerRuntimeV1
   setWorkbenchId(workbenchId: string): void
   ensureMainSession(workbenchId?: string): Promise<string | undefined>
   getSnapshot(): BayAgentControllerSnapshotV1
   subscribe(listener: () => void): () => void
-  createWorkItem(input: {
-    areaId: string
-    objective: string
-    agentPreset?: string
-    workspaceId?: string
-    scope?: string
-    inputs?: readonly string[]
-    successCriteria?: readonly string[]
-    start?: boolean
-  }): Promise<BayAgentWorkItemV1>
+  createWorkItem(input: CreateBayAgentWorkItemInput): Promise<BayAgentWorkItemV1>
+  createProjectTask?(workbenchId: string, input: CreateProjectTaskInput): Promise<CreateProjectTaskResult>
   startWorkItem(workItemId: string): Promise<BayAgentAssignmentV1>
   retryWorkItem(workItemId: string): Promise<void>
   recoverWorkItem(workItemId: string): Promise<void>
@@ -313,8 +361,13 @@ export interface BayAgentControllerV1 {
 export interface CreateBayAgentControllerOptionsV1 {
   workbenchId: string
   adapter: WorkbenchBayAgentAdapter
+  memory?: WorkbenchMemoryPromptSource | undefined
   inspect: (workbenchId?: string) => WorkbenchControlPlaneSnapshotV1
   runtime: BayAgentWorkerRuntimeV1
+  /** Optional subscription to Workbench settings changes for reactive snapshot fields. */
+  controlPlane?: { subscribe(listener: () => void): () => void } | undefined
+  canQueueStart?: () => boolean
+  applyReadyReport?: boolean
   sessionCreator?: BayAgentSessionCreatorV1
   loadMainSession?: (workbenchId: string) => { sessionId: string; workspaceId?: string } | undefined
   persistMainSession?: (workbenchId: string, session: { sessionId: string; workspaceId?: string }) => Promise<void>
@@ -353,21 +406,23 @@ export class BayAgentController implements BayAgentControllerV1 {
   private readonly mainSessionRequests = new Map<string, Promise<string | undefined>>()
   private readonly unsubscribeRuntime: () => void
   private readonly unsubscribeRuntimeEnvelope: (() => void) | undefined
+  private readonly unsubscribePlane: (() => void) | undefined
 
   constructor(private readonly options: CreateBayAgentControllerOptionsV1) {
     this.runtime = options.runtime
     this.now = options.now ?? (() => Date.now())
     this.createId = options.createId ?? defaultId
     this.sessionId = options.loadMainSession?.(options.workbenchId)?.sessionId
-    this.unsubscribeRuntime = options.runtime.subscribe(event => {
+    this.unsubscribeRuntime = options.runtime.subscribeEnvelope ? () => {} : options.runtime.subscribe(event => {
       return this.handleRuntimeEvent(event).catch(error => { this.error = String(error); this.emit(); throw error })
     })
     this.unsubscribeRuntimeEnvelope = options.runtime.subscribeEnvelope?.(envelope => {
       return this.handleRuntimeEnvelope(envelope).catch(error => { this.error = String(error); this.emit(); throw error })
     })
+    this.unsubscribePlane = options.controlPlane?.subscribe(() => { this.snapshotCache = undefined; this.emit() })
     this.load(options.workbenchId)
   }
-  dispose(): void { this.unsubscribeRuntime(); this.unsubscribeRuntimeEnvelope?.(); this.listeners.clear() }
+  dispose(): void { this.unsubscribeRuntime(); this.unsubscribeRuntimeEnvelope?.(); this.unsubscribePlane?.(); this.listeners.clear() }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener) }
   setWorkbenchId(workbenchId: string): void {
     if (workbenchId === this.options.workbenchId) return
@@ -379,10 +434,13 @@ export class BayAgentController implements BayAgentControllerV1 {
   getSnapshot(): BayAgentControllerSnapshotV1 {
     if (this.snapshotCache) return this.snapshotCache
     const state = this.state(this.options.workbenchId)
+    const preferences = this.options.inspect(this.options.workbenchId).context.human.preferences
+    const bayAgentMode = preferences.includes('bayAgentMode:on')
     return this.snapshotCache = { workbenchId: this.options.workbenchId, areas: this.readAreas(),
       ...(this.sessionId ? { bayAgentSessionId: this.sessionId, sessionId: this.sessionId } : {}),
       workItems: state.workItems, assignments: state.assignments, attention: state.attention,
       orchestration: this.getOrchestrationProjection(),
+      ...(bayAgentMode ? { bayAgentMode: true } : {}),
       ...(this.error ? { error: this.error } : {}),
     }
   }
@@ -427,6 +485,8 @@ export class BayAgentController implements BayAgentControllerV1 {
     const events = [...(state.events ?? [])].sort((a, b) => a.seq - b.seq)
     const activeWorkItems = state.workItems.filter(item => !['completed', 'stopped'].includes(item.status)).map(item => ({
       workItemId: item.workItemId, areaId: item.areaId, objective: item.objective, status: item.status, ...(item.currentAssignmentId ? { currentAssignmentId: item.currentAssignmentId } : {}),
+      ...(item.priority === undefined ? {} : { priority: item.priority }),
+      ...(item.dependsOn === undefined ? {} : { dependsOn: item.dependsOn }),
     }))
     const activeAssignments = state.assignments.filter(assignment => assignment.state !== 'ended').map(assignment => ({
       assignmentId: assignment.assignmentId, workItemId: assignment.workItemId, areaId: assignment.areaId, runtimeName: assignment.runtimeName,
@@ -435,7 +495,7 @@ export class BayAgentController implements BayAgentControllerV1 {
     const eventSummary = (event: BayAgentOrchestrationEventV1) => ({ eventId: event.eventId, seq: event.seq, ...(typeof event.payload.assignmentId === 'string' ? { assignmentId: event.payload.assignmentId } : {}), ...(typeof event.payload.workItemId === 'string' ? { workItemId: event.payload.workItemId } : {}), ...(typeof event.payload.state === 'string' ? { state: event.payload.state } : {}), ...(typeof event.payload.summary === 'string' ? { summary: event.payload.summary } : {}), createdAt: event.createdAt })
     const reports = events.filter(event => ['assignment.progress', 'assignment.report', 'assignment.failed', 'assignment.interrupted'].includes(event.kind)).slice(-12).reverse().map(eventSummary)
     const blockers = events.filter(event => event.kind === 'assignment.failed' || (event.kind === 'assignment.report' && event.payload.state === 'blocked') || event.kind === 'attention.opened' && event.payload.kind === 'blocked').slice(-8).reverse().map(eventSummary)
-    const decisions = events.filter(event => ['attention.resolved', 'attention.dismissed', 'context.patch.committed', 'context.patch.conflicted', 'work-item.accepted'].includes(event.kind)).slice(-8).reverse().map(eventSummary)
+    const decisions = events.filter(event => ['attention.resolved', 'attention.dismissed', 'context.patch.committed', 'context.patch.conflicted', 'work-item.accepted', 'scheduler.decision'].includes(event.kind)).slice(-8).reverse().map(eventSummary)
     const checkpoint = this.checkpoints.get(workbenchId)
     return structuredClone({ workbenchId, currentEventSeq: Math.max(0, (this.nextEventSeq.get(workbenchId) ?? 1) - 1), activeWorkItems, activeAssignments, openAttention: state.attention.filter(row => row.status === 'open'), recentReports: reports, recentBlockers: blockers, recentDecisions: decisions, recentEvents: events.slice(-12).reverse(), ...(checkpoint === undefined ? {} : { compactedThroughSeq: checkpoint.compactedThroughSeq, checkpoint }) })
   }
@@ -457,6 +517,11 @@ export class BayAgentController implements BayAgentControllerV1 {
     const event = this.recordEvent(workbenchId, input.status === 'committed' ? 'context.patch.committed' : 'context.patch.conflicted', {
       ...(input.projectId ? { projectId: input.projectId } : {}), ...(input.areaId ? { areaId: input.areaId } : {}), expectedRevision: input.expectedRevision, ...(input.actualRevision === undefined ? {} : { actualRevision: input.actualRevision }), patchFields: [...input.patchFields],
     }, { source: 'bay-agent', idempotencyKey: `context:${input.projectId ?? input.areaId ?? 'workbench'}:${input.expectedRevision}:${input.status}:${input.patchFields.join(',')}` })
+    try { await this.save(workbenchId) } catch (error) { if (event) this.removeEvent(event.eventId); throw error }
+  }
+  async recordSchedulingDecision(throughSeq: number, summary: string): Promise<void> {
+    const workbenchId = this.options.workbenchId
+    const event = this.recordEvent(workbenchId, 'scheduler.decision', { throughSeq, summary: summary.slice(0, 2000) }, { source: 'bay-agent' })
     try { await this.save(workbenchId) } catch (error) { if (event) this.removeEvent(event.eventId); throw error }
   }
   private hasEventKey(workbenchId: string, idempotencyKey: string): boolean {
@@ -496,39 +561,98 @@ export class BayAgentController implements BayAgentControllerV1 {
     for (const event of removed) this.events.delete(event.eventId)
     this.checkpoints.set(workbenchId, checkpoint)
   }
-  async createWorkItem(input: { areaId: string; objective: string; agentPreset?: string; workspaceId?: string; scope?: string; inputs?: readonly string[]; successCriteria?: readonly string[]; start?: boolean }): Promise<BayAgentWorkItemV1> {
+  async createWorkItem(input: CreateBayAgentWorkItemInput): Promise<BayAgentWorkItemV1> {
     const workbenchId = this.options.workbenchId
     const snapshot = this.options.inspect(workbenchId)
     if (!snapshot.areas.some(area => area.areaId === input.areaId && !area.archived)) throw new Error('area-not-found')
     const objective = input.objective.trim()
     if (!objective) throw new Error('objective-required')
+    if (input.priority !== undefined && !['low', 'normal', 'high'].includes(input.priority)) throw new Error('Invalid priority')
+    if (input.dependsOn !== undefined && (!Array.isArray(input.dependsOn) || input.dependsOn.length > 16 ||
+      input.dependsOn.some(id => typeof id !== 'string' || !id.trim()))) throw new Error('Invalid dependsOn')
+    const dependsOn = input.dependsOn === undefined ? undefined : [...new Set(input.dependsOn)]
     const at = this.now()
-    const item: BayAgentWorkItemV1 = { workItemId: this.createId('work-item'), workbenchId, areaId: input.areaId, ...(snapshot.areas.find(row => row.areaId === input.areaId)?.project?.projectId ? { projectId: snapshot.areas.find(row => row.areaId === input.areaId)!.project!.projectId! } : {}), objective,
+    const item: BayAgentWorkItemV1 = { workItemId: input.requestId === undefined ? this.createId('work-item') : 'work-item-request-' + input.requestId, workbenchId, areaId: input.areaId, ...(snapshot.areas.find(row => row.areaId === input.areaId)?.project?.projectId ? { projectId: snapshot.areas.find(row => row.areaId === input.areaId)!.project!.projectId! } : {}), objective,
       ...(input.agentPreset ? { agentPreset: input.agentPreset } : {}), ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
       ...(input.scope?.trim() ? { scope: input.scope.trim() } : {}), inputs: [...(input.inputs ?? [])], successCriteria: [...(input.successCriteria ?? [])],
-      status: input.start ? 'queued' : 'proposed', createdAt: at, updatedAt: at }
+      ...(input.priority === undefined ? {} : { priority: input.priority }), ...(dependsOn === undefined ? {} : { dependsOn }),
+      ...(input.manualStart ? { manualStart: true } : {}),
+      status: input.start && this.options.canQueueStart?.() !== false ? 'queued' : 'proposed', createdAt: at, updatedAt: at }
+    if (dependsOn?.includes(item.workItemId)) throw new Error('Work Item cannot depend on itself')
+    const previous = input.requestId === undefined ? undefined : this.workItems.get(item.workItemId)
+    if (previous) {
+      await this.saves.get(workbenchId)
+      const content = (row: BayAgentWorkItemV1) => [row.workbenchId, row.areaId, row.projectId, row.objective, row.agentPreset,
+        row.workspaceId, row.scope, row.inputs, row.successCriteria, row.priority ?? 'normal', row.dependsOn ?? [], row.manualStart]
+      if (JSON.stringify(content(previous)) !== JSON.stringify(content(item))) throw new Error('Duplicate Work Item request has different content')
+      return structuredClone(this.requireWorkItem(item.workItemId))
+    }
     const createdEvent = this.recordEvent(workbenchId, 'work-item.created', { workItemId: item.workItemId, areaId: item.areaId, objective: item.objective, status: item.status }, { idempotencyKey: `work-item.created:${item.workItemId}` })
     this.workItems.set(item.workItemId, item)
     try { await this.save(workbenchId) } catch (error) { this.workItems.delete(item.workItemId); if (createdEvent) this.removeEvent(createdEvent.eventId); this.emit(); throw error }
-    if (input.start) await this.startWorkItem(item.workItemId)
+    if (input.start) {
+      try { await this.startWorkItem(item.workItemId) }
+      catch (error) { if (!(error instanceof BayAgentDispatchConstraintError) || this.options.canQueueStart?.() === false) throw error }
+    }
     return structuredClone(this.workItems.get(item.workItemId)!)
   }
   async startWorkItem(workItemId: string): Promise<BayAgentAssignmentV1> {
+    const item = this.requireWorkItem(workItemId)
+    if (item.workbenchId !== this.options.workbenchId) throw new Error('work-item-not-found')
     const pending = this.starts.get(workItemId)
     if (pending) return pending
-    const item = this.requireWorkItem(workItemId), active = this.latestAssignment(item)
+    const active = this.latestAssignment(item)
     if (active && active.state !== 'ended') return structuredClone(active)
-    const operation = this.launch(item)
+    const snapshot = this.options.inspect(item.workbenchId)
+    if (item.projectId && !snapshot.areas.some(area => area.project?.projectId === item.projectId && !area.archived)) throw new Error('请先在新区域打开此项目，再继续任务。')
+    if (item.projectResolution === 'unresolved') throw new Error('此历史任务的项目归属尚未确认，请先处理待整理记录。')
+    const unmetDependencies = (item.dependsOn ?? []).filter(id => {
+      const dependency = this.workItems.get(id)
+      return dependency?.workbenchId !== item.workbenchId || (dependency.status !== 'ready' && dependency.status !== 'completed')
+    })
+    if (unmetDependencies.length) return this.deferStart(item, { status: 'dependency-not-met', unmetDependencies })
+    const cap = maxConcurrentBayWorkers(snapshot.context.human.preferences)
+    const occupied = new Set([...this.starts.keys()].filter(id => this.workItems.get(id)?.workbenchId === item.workbenchId))
+    for (const assignment of this.assignments.values()) {
+      const owner = this.workItems.get(assignment.workItemId)
+      if (owner?.workbenchId === item.workbenchId && owner.currentAssignmentId === assignment.assignmentId && assignment.state !== 'ended') {
+        occupied.add(assignment.workItemId)
+      }
+    }
+    if (occupied.size >= cap) return this.deferStart(item, { status: 'cap-reached', cap })
+    // Reserve the slot before session creation or a synchronous subscriber can start another item.
+    const operation = Promise.resolve().then(() => this.launch(item))
     this.starts.set(workItemId, operation)
     try { return await operation } finally { this.starts.delete(workItemId) }
   }
+  private async deferStart(item: BayAgentWorkItemV1, constraint: BayAgentDispatchConstraint): Promise<never> {
+    if (item.status === 'proposed' && this.options.canQueueStart?.() !== false) {
+      this.updateItem(item, { status: 'queued' })
+      try { await this.save(item.workbenchId) }
+      catch (error) {
+        if (this.workItems.get(item.workItemId)?.status === 'queued') this.workItems.set(item.workItemId, item)
+        this.removeEventByKey(item.workbenchId, `work-item.status:${item.workItemId}:${item.updatedAt}:queued`)
+        this.emit()
+        throw error
+      }
+    }
+    throw new BayAgentDispatchConstraintError(constraint)
+  }
   private async launch(item: BayAgentWorkItemV1): Promise<BayAgentAssignmentV1> {
-    if (item.projectId && !this.options.inspect(item.workbenchId).areas.some(area => area.project?.projectId === item.projectId && !area.archived)) throw new Error('请先在新区域打开此项目，再继续任务。')
-    if (item.projectResolution === 'unresolved') throw new Error('此历史任务的项目归属尚未确认，请先处理待整理记录。')
     const previousAssignment = this.latestAssignment(item)
     await this.ensureMainSession(item.workbenchId)
     const lease = this.options.adapter.captureExecutionLease({ workbenchId: item.workbenchId, areaId: item.areaId, ...(item.projectId ? { projectId: item.projectId } : {}) })
-    const prompt = this.options.adapter.capturePrompt({ workbenchId: item.workbenchId, areaId: item.areaId, ...(item.projectId ? { projectId: item.projectId } : {}), workItem: projectWorkItem(item) })
+    const { memory: capturedMemory, ...context } = this.options.adapter.capturePrompt({
+      workbenchId: item.workbenchId, areaId: item.areaId, ...(item.projectId ? { projectId: item.projectId } : {}),
+    })
+    const memory = capturedMemory ?? this.options.memory?.projection(item.workbenchId, item.projectId ?? item.areaId, 6000)
+    const directive = renderBayToWorkerDirective({
+      kind: 'bay-directive', schemaVersion: 1, workItemId: item.workItemId, objective: item.objective,
+      ...(item.scope === undefined ? {} : { scope: item.scope }),
+      contextText: renderWorkbenchBayAgentPromptContext(context),
+      ...(memory === undefined ? {} : { memory }),
+      inputs: item.inputs, successCriteria: item.successCriteria,
+    })
     const assignmentId = this.createId('assignment')
     const assignment: BayAgentAssignmentV1 = { assignmentId, runtimeAssignmentId: assignmentId, workItemId: item.workItemId, areaId: item.areaId, ...(item.projectId ? { projectId: item.projectId } : {}), runtimeName: this.runtime.name, state: 'pending', createdAt: this.now(), lease }
     const createdEvent = this.recordEvent(item.workbenchId, 'assignment.created', { assignmentId, workItemId: item.workItemId, areaId: item.areaId, ...(item.projectId ? { projectId: item.projectId } : {}), runtimeName: this.runtime.name }, { idempotencyKey: `assignment.created:${assignmentId}` })
@@ -543,7 +667,7 @@ export class BayAgentController implements BayAgentControllerV1 {
       await this.save(item.workbenchId)
     }
     try {
-      const result = await this.runtime.createAssignment({ workItem: structuredClone(this.workItems.get(item.workItemId)!), assignment, ...(previousAssignment ? { previousAssignment: structuredClone(previousAssignment) } : {}), prompt: renderPrompt(prompt), lease, onPrepared: prepared })
+      const result = await this.runtime.createAssignment({ workItem: structuredClone(this.workItems.get(item.workItemId)!), assignment, ...(previousAssignment ? { previousAssignment: structuredClone(previousAssignment) } : {}), prompt: renderPrompt(directive), lease, onPrepared: prepared })
       await prepared(result)
       return structuredClone(this.assignments.get(assignmentId)!)
     } catch (error) {
@@ -667,7 +791,7 @@ export class BayAgentController implements BayAgentControllerV1 {
       this.recordEvent(item.workbenchId, event.type === 'assignment.interrupted' ? 'assignment.interrupted' : event.type === 'assignment.failed' ? 'assignment.failed' : 'assignment.report', { assignmentId: assignment.assignmentId, workItemId: item.workItemId, state, summary, ...runtimeMetadata }, { source: event.type === 'assignment.report' ? 'worker' : 'runtime', idempotencyKey: runtimeEventKey })
       this.assignments.set(assignment.assignmentId, { ...assignment, state: 'ended', endedAt: this.now(), reportState: state, reportSummary: summary })
       this.updateItem(item, { status: state === 'dropped' ? 'stopped' : state === 'progress' ? 'running' : state })
-      if (state === 'ready' && assignment.lease) {
+      if (state === 'ready' && assignment.lease && this.options.applyReadyReport !== false) {
         try {
           const result = await this.options.adapter.applyAreaAgentReport({ lease: assignment.lease, patch: { summary, completed: [summary] } })
           if (result.status !== 'committed') this.addAttention(item, assignment, 'decision', 'Worker 已报告完成，但项目背景已变化，未覆盖当前背景，请复核。')
@@ -701,7 +825,9 @@ export class BayAgentController implements BayAgentControllerV1 {
 }
 
 export function projectWorkItem(item: BayAgentWorkItemV1): BayAgentWorkItemV1 { return structuredClone(item) }
-function renderPrompt(prompt: unknown): string { return JSON.stringify(prompt, null, 2) }
+function renderPrompt(prompt: unknown): string {
+  return typeof prompt === 'string' ? prompt : JSON.stringify(prompt, null, 2)
+}
 
 const unsafeEventField = /(?:token|secret|password|credential|authorization|transcript|sessioncontent|absolute.?path|filepath|file.?path)/i
 function sanitizeEventPayload(value: Record<string, unknown>, depth = 0): Readonly<Record<string, unknown>> {

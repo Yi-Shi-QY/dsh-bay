@@ -2,6 +2,7 @@
 
 这里收录 DSH Bay / 湾的项目说明、架构、使用流程和验证记录。
 
+- [DSH 0.2.3-alpha.3 适配记录](DSH-0.2.3-ALPHA.3.zh-CN.md)。
 - [v0.1.2 更新说明](RELEASE-NOTES-v0.1.2.zh-CN.md)：中英双语、首次对话引导及分享包更新。
 - [项目手册](PROJECT-HANDBOOK.zh-CN.md)：产品定位、目标用户和核心工作流。
 - [产品方向](PRODUCT-DIRECTION.zh-CN.md)：v0.1 的目标、范围和后续验证重点。

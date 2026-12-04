@@ -1,11 +1,11 @@
 ---
 name: workbench-extension-development
-description: Design, implement, upgrade, validate, and package a durable DSH Workbench inner-page extension. Use when creating or repairing an existing installable extension for the current v0.1 contract, including V6 state portability failures, rather than a temporary Cordis Plugin.
+description: Develop, upgrade, validate, and package installable Bay inner-page extensions for Workbench and the DSH right sidebar, including V6 state portability.
 ---
 
 # Develop Workbench Inner-Page Extensions
 
-Workbench Core 0.1.0-beta.1 on DSH 0.2.2-rc.2 (upstream commit ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c) registers this Skill through DSH's global Skill provider registry. The official DSH Creator can discover it when Core is installed; this does not create or override a Workbench-specific Agent preset.
+Workbench Core `0.1.3-alpha.1` on DSH `0.2.3-alpha.3` (commit `841f76d3c51966375ebed9b25512ebce4ac02079`) publishes this Skill through the DSH Skill registry.
 
 In Creator, users can start this workflow from the `/create-workbench-extension` slash shortcut. It is a user-only alias for this Skill: it injects these same instructions into the Creator turn, while the canonical `workbench-extension-development` name remains available to the model's Skill catalog.
 
@@ -17,7 +17,14 @@ On DSH 0.2.2-rc.2, Agent Teams default off for new Sessions and keep a saved sel
 
 For the v0.1 model, remember the ownership chain while designing the editor: a Workbench owns its root directory and persistent Projects; each Project has a stable projectId, project-local background and memory, and its own Sessions/tasks. An Area is a disposable view of a Project, and one Area may display many Sessions. Closing an Area removes that view, not its Project. Multiple Areas of one Project share project data; reopening shows the project overview without restoring old tabs or starting tasks. An inner page that displays or controls a conversation must bind to the exact `workspaceId` and `sessionId` supplied by its owner; an Area is not a representative Session and an extension must never infer one from the first tab, focus, or the DSH global current Session. A complete Workbench package carries the root files, project directories, Sessions, attachments, context, memory and task relations; the extension artifact embedded inside that package carries only the extension's declared runtime files and portable editor state.
 
-Read the [complete Workbench container inner-page extension specification](./WORKBENCH-CONTAINER-INNER-PAGE-EXTENSION-SPEC.zh.md) before creating or packaging an extension. It is the detailed source for identity mapping, Slot metadata, binding, state, lifecycle, testing, and diagnostics.
+Read the [extension specification](./WORKBENCH-CONTAINER-INNER-PAGE-EXTENSION-SPEC.zh.md) for Slot metadata, binding, lifecycle, and delivery.
+
+## One editor registration for both surfaces
+
+- Start from the bundled root template for independent tools or the Session variant for a page that needs one conversation. Both opt into the DSH right sidebar with `declaration.presentation.sidebar: true`. Keep that field in the runtime declaration inside `inject().workbenchEditor` and in the matching `package.json` editor declaration. Bay generates the DSH title, body, and entry from the same Workbench Slot and icon metadata. Register the editor once.
+- In the right sidebar, a Session page receives the owning `owner.sessionId`. Workbench-only IDs and callbacks such as `workbenchId`, `projectId`, `workspaceId`, and `registerCloseGuard` may be absent. Route navigation and close through the supplied owner. Invalidate async UI work when the instance closes or its Session changes.
+- Pages that require project data, Workbench identity, or Workbench-only authorization remain Workbench-only. Opt in only when the full workflow can run with the ordinary sidebar's context. For resource-only pages, use `workbenchEditor.resourceOnly: true` and declare the matching address patterns in `declaration.conversationResources`. They open from their resource entry.
+- Run `workbench_package_check` with `requireSidebar: true` for packages whose pages all target both surfaces. Inspect `sidebar.declaredEditorIds` for mixed packages. Treat the result as a declaration check, then install the exact artifact once, authorize its Bay contribution once, open the same editor in each surface, and perform its main action.
 
 ## Working rules
 
@@ -29,7 +36,7 @@ Read the [complete Workbench container inner-page extension specification](./WOR
 - Every new or updated editor must declare a meaningful SVG identity through `presentation.iconSvg: { version: 1, paths: [...] }` inside that same `workbenchEditor` metadata. Use the validated path-only contract in the specification; never pass raw SVG markup, colors, scripts, styles or image URLs. Each editor in a multi-editor extension needs a distinguishable glyph. Legacy semantic tokens and generated fallback glyphs remain compatible but do not substitute for new editor design acceptance.
 - The object returned by the Client entry must set Cordis's plugin `name` to the exact package name used as the DSH `moduleName`, and each Workbench Slot registration must explicitly set the same `registrant`. SlotCore uses the active Fiber name as the default `registrant`; explicit metadata avoids inheriting `root` or another parent name when a plugin is nested, while Core still verifies the value against `pluginInventory` and `listBundles`.
 - Keep `dsh.workbench.editorIds`, any manifest `provides.editorIds`, embedded editor declarations, and runtime `extension.editorIds` synchronized and unique. When a manifest includes editor declarations, their ID set must exactly match `provides.editorIds`; repeat the same complete runtime extension identity on each Slot contribution. The public Core validator rejects duplicates, malformed IDs, incomplete editor lists, and unreadable metadata.
-- A session editor must use the exact `workspaceId` and `sessionId` supplied by Workbench. Never infer identity from Area position, focus, or DSH's global current Session.
+- A session editor uses the exact `sessionId` supplied by its owner. Use `workspaceId` only when the owner supplies it. Keep binding independent of Area position, focus, and global selection.
 - Use `owner.projectId` for persistent project resources; `owner.areaId` is only a current display location. A root editor can receive projectId without a Session. Floating session editors resolve projectId from the exact Session workspace; global pages and Main may omit it. Do not invent a project by using areaId when projectId is absent. Treat an Area as a project view, never as a Session binding. Multiple session editor instances in one Area must remain independent, and moving a tab, fixing it in the floating workspace, or switching the active tab must not rewrite its source Session.
 - Project background and memory are owned by Host under `<project>/.bay/`. Never write those reserved metadata files directly. Use declared Host APIs with project identity and version checks. Complete V6 packages (and imported v0.1 V5 packages) preserve registered Projects even with no visible Areas; extension portable state and runtime artifacts still follow their own schema and whitelist.
 - Use `owner.workspaceId` and `owner.sessionId` only for the instance that Core supplies. Project files, terminals and conversation resources must go through the public DSH/Workbench resource APIs or an explicitly declared Host adapter; never read the Workbench root or construct an absolute path in portable state.
@@ -65,15 +72,15 @@ Use the DSH Plugin Manager for Profile changes. Do not edit a Profile's `package
 2. In the separate test Profile, ask the DSH Plugin Manager to install the local bundle (`plugin_manager`, `action: install_bundle`, with the workspace package directory as `target`). Record the actual saved/application status, warnings, diagnostics, and any pending build scripts. An accepted request is not the same as a completed restart.
 3. Confirm the exact installed package and its patch with DSH inspection. If the Profile needs a restart, verify the replacement DSH Run before continuing.
 4. Confirm Core discovers the package in the same Profile and validates its Workbench declaration and compatibility. If generic discovery is unavailable in the pinned Core, report the extension as installed but not Workbench-integrated.
-5. Explicitly allow the extension in Workbench settings, then verify that its declared editor IDs become available. This Core action does not replace DSH plugin enablement.
-6. Test install, discovery, Core allow/deny, layout references, update/migration, DSH disable/uninstall, and recovery in the isolated Profile. Report the DSH runtime state, Core integration state, and layout-reference state separately.
+5. Allow the package's Bay contribution in Workbench settings. Open each dual-surface page from its Workbench entry and from the ordinary DSH right sidebar, or from its matching resource in each surface. Verify the same icon, real content, owner binding and primary action.
+6. Keep the same conversation open in both surfaces and change or close one occurrence. Confirm the action and local view state stay with that occurrence. Test DSH disable/re-enable and Bay revoke/re-authorize in the same test Profile.
 7. Report the achieved lifecycle state and evidence. A package build, DSH installation, Core opt-in, and real desktop acceptance are separate claims.
 
 Never install a generated candidate into the user's active Profile automatically. A layout template is a separate artifact: it may contain editor choices and portable settings, but never the author's Session, transcript, credential, absolute path, or live process handle.
 
 ## Minimal editor registration
 
-The Client entry should inject `@deepseek-ai/dsh-client-ui-slots`, register a lazy factory, and keep all resource work inside `apply`/effects. Use the exact owner props delivered by Core. A root editor must not read a global current Session; a session editor must use the supplied `workspaceId` and `sessionId`. Do not create a Session merely because an editor was opened. The declaration must state the required binding, unbound behavior, local restore/share policy, and background/collapsed behavior.
+Use the bundled Client entry pattern and the owner props delivered by Core. Root tools run without a Session. Session pages use the supplied `sessionId`. Declare the binding, unbound behavior, restore/share policy, and background/collapsed behavior.
 
 The public types and extension identity validator are exported from `dsh-bay/client`. Do not import private `src/` paths. Use the validator in Creator or development tooling; an independently installable extension must not require Core at runtime just to load its DSH plugin entry. The current Core has automated same-Profile DSH inventory mapping, extension contract validation and separate Workbench opt-in coverage. Generic DSH install/update/uninstall recovery and real desktop Profile acceptance remain unverified. Treat the Workbench declaration as part of the DSH plugin package, but do not claim package signatures, byte-level provenance or a security sandbox. Follow the bundled [extension lifecycle specification](./WORKBENCH-CONTAINER-INNER-PAGE-EXTENSION-SPEC.zh.md#12-core-接入许可和插件生命周期) and report lifecycle scenarios as unverified until an acceptance record proves them. This reference is included in the installed package and does not depend on repository-only documentation.
 
@@ -82,7 +89,7 @@ The public types and extension identity validator are exported from `dsh-bay/cli
 - Design the glyph for the editor's actual function; replace the template's notebook example when it does not fit.
 - Validate with `normalizeWorkbenchEditorSvgIcon()` from the Core client development API. The Core owns the 24×24 viewBox, outline stroke, rounded ends and theme color.
 - Check 16, 20 and 24 pixel sizes in light and dark themes. Avoid tiny details and distinguish sibling editors without their labels.
-- Verify the same glyph in empty Areas, tabs, picker, previews and the editor directory. In compact Areas, verify hover and keyboard focus expose the editor name.
+- Verify the same glyph in the Workbench picker and tab and in the DSH right sidebar guide and tab. In compact Areas, verify hover and keyboard focus expose the editor name.
 - Record visual acceptance separately from structure validation. A generated legacy identity is compatibility support, not an authored semantic icon.
 
 ## Workflow
@@ -191,7 +198,7 @@ New complete Workbench exports use V6; the importer also reads v0.1 V5. Declare 
 
 In a desktop Creator session, use the `workbench_package_check` tool before handing off an inner-page extension. Paths are relative to the Session's starting directory, and `platform` can be `win32`, `darwin`, or `linux` (default: this Host).
 
-1. Call `{"action":"extension","path":"."}` on the extension source. After building, run the same action on the exact `.tgz` you will hand off. Check the declared files, dependency closure, target platform, embedding policy, editor IDs, and SHA-256. `requires` names other extensions to include in the test.
+1. Call `{"action":"extension","path":".","requireSidebar":true}` on a dual-surface extension source and repeat it on the exact `.tgz`. Use the default check for Workbench-only or mixed packages. Check the declared files, dependency closure, target platform, embedding policy, editor IDs, and SHA-256. `sidebar.runtime: "unverified"` calls for testing both real hosts.
 2. Install that candidate in a separate test Profile, add the inner page to a test Workbench, and call `{"action":"export","kind":"complete"}` from a Creator Session belonging to that Workbench. This runs the real collector and checks the resulting archive in memory. Report blockers and any skipped Sessions or files; `passed-with-notices` is not a complete migration.
 3. Use the normal Workbench export, place the resulting original `.dshbay.zip` inside the Session's starting directory, and call `{"action":"archive","path":"example.dshbay.zip"}`. Report the archive summary and whether it contains the candidate SHA-256 and editor IDs. Do not unpack and repack the archive to get it to pass.
 
@@ -230,7 +237,7 @@ For a real offline check, run the template through the Host distribution prepara
 
 Before handing an extension to a Workbench user, record:
 
-- Workbench Core `0.1.0-beta.1`, DSH `0.2.2-rc.2`, package name, module ID and all editor IDs.
+- Workbench Core `0.1.3-alpha.1`, DSH `0.2.3-alpha.3`, package name, module ID and all editor IDs.
 - For every editor: root/session scope, project/Session requirement, unbound behavior, state schema/maxBytes/share policy, lifecycle and resource routes.
 - Exact DSH runtime/bundle/Slot identity mapping and the Workbench consent result.
 - Extension artifact runtime file list, dependency lock, SHA-256/integrity and whether the artifact was embedded in `offline-embedded` mode.

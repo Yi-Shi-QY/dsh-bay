@@ -127,7 +127,16 @@ export function installWorkbenchDirectoryRoute(connection: HostConnectionHandle,
           break
         case 'open-project': value = await directory.openProject({ workbenchId: text('workbenchId'), projectId: text('projectId'), requestId: text('requestId'), expectedRevision: Number(body.expectedRevision) }); break
         case 'show-area': value = await directory.showArea(text('workbenchId'), text('areaId'), Number(body.expectedRevision)); break
-        case 'memory-list': if (!memory) throw new Error('记忆服务不可用。'); value = memory.list(text('workbenchId'), typeof body.query === 'string' ? body.query : '', typeof body.projectId === 'string' ? body.projectId : undefined); break
+        case 'memory-list': {
+          if (!memory) throw new Error('记忆服务不可用。')
+          const query = typeof body.query === 'string' ? body.query : ''
+          const projectId = typeof body.projectId === 'string' ? body.projectId : undefined
+          const offset = typeof body.offset === 'number' && Number.isSafeInteger(body.offset) && body.offset > 0 ? body.offset : 0
+          value = body.page === true
+            ? memory.browse(text('workbenchId'), { query, ...(projectId === undefined ? {} : { projectId }), review: body.review === true, offset })
+            : memory.list(text('workbenchId'), query, projectId)
+          break
+        }
         case 'memory-read': if (!memory) throw new Error('记忆服务不可用。'); value = memory.read(text('workbenchId'), text('id'), body.revision === undefined ? undefined : Number(body.revision)); break
         case 'memory-write': if (!memory) throw new Error('记忆服务不可用。'); value = memory.write(text('workbenchId'), body.entry as WorkbenchMemoryWrite, 'human'); break
         case 'patch': value = await directory.patch(body.operation as DirectoryPatch); break

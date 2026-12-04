@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { BayAgentController, createBayAgentInMemoryWorkerRuntime, type BayAgentWorkerRuntimeV1 } from '../src/foundation/workbench-bay-agent-work.ts'
-import type { WorkbenchBayAgentAdapter } from '../src/foundation/workbench-bay-agent-adapter.ts'
+import { BayAgentController, createBayAgentInMemoryWorkerRuntime, type BayAgentWorkerRuntimeEventV1, type BayAgentWorkerRuntimeV1 } from '../src/foundation/workbench-bay-agent-work.ts'
+import { buildWorkbenchBayAgentPromptContext, type WorkbenchBayAgentAdapter } from '../src/foundation/workbench-bay-agent-adapter.ts'
+import { BAY_AGENT_PREAMBLE } from '../src/workbench-bay-agent-prompts.ts'
+import { renderBayToWorkerDirective } from '../src/workbench-agent-message-protocol.ts'
 
 const snapshot = {
   version: 1 as const, workbenchId: 'wb', name: '实验台', description: '',
@@ -11,12 +13,69 @@ const snapshot = {
 function adapter(): WorkbenchBayAgentAdapter {
   return {
     captureExecutionLease: vi.fn(() => ({ workbenchId: 'wb', areaId: 'area-a', areaGeneration: 0, workbenchContextRevision: 0, areaContextRevision: 0 })),
-    capturePrompt: vi.fn(() => ({ schemaVersion: 1, capturedAt: 1, workbenchId: 'wb', workbenchContextRevision: 0, workbench: snapshot.context, area: snapshot.areas[0] })),
+    capturePrompt: vi.fn(() => buildWorkbenchBayAgentPromptContext({ snapshot, areaId: 'area-a', capturedAt: 1 })),
     applyAreaAgentReport: vi.fn(async () => ({ status: 'committed', value: snapshot.areas[0].context, settingsRevision: 1 })),
   } as unknown as WorkbenchBayAgentAdapter
 }
 
 describe('Bay Agent Work Item and Worker Runtime', () => {
+  it('renders the scheduling preamble and the scoped assignment directive', () => {
+    for (const term of ['Bay Agent', 'workbench.bay.*', 'dependsOn', 'maxConcurrentWorkers', 'needs-revalidation', 'Expert mode', 'Bay Agent mode']) {
+      expect(BAY_AGENT_PREAMBLE).toContain(term)
+    }
+    const prompt = renderBayToWorkerDirective({
+      kind: 'bay-directive', schemaVersion: 1, workItemId: 'w1', objective: 'Review records', scope: 'December records',
+      contextText: '# Workbench Context\nCurrent project', inputs: ['Use the shared folder'], successCriteria: ['Evidence checked'],
+      memory: { entries: [{ id: 'm1', title: 'Team convention', summary: 'Report three sections', verification: 'verified' }], truncated: true, totalChars: 90 },
+    })
+    for (const part of ['Work Item ID: w1', 'Objective: Review records', 'Scope: December records', 'Current project',
+      '## Inputs\n- Use the shared folder', '## Success criteria\n- Evidence checked', '"summary":"Report three sections"',
+      '"verification":"verified"', 'Additional memory available via workbench_worker_refresh_context']) {
+      expect(prompt).toContain(part)
+    }
+  })
+
+  it('retains scheduling metadata and starts dependent tasks once the predecessor is ready or accepted', async () => {
+    let send!: (event: BayAgentWorkerRuntimeEventV1) => void
+    const runtime = createBayAgentInMemoryWorkerRuntime({ autoComplete: false })
+    runtime.subscribe = listener => { send = listener; return () => {} }
+    const controller = new BayAgentController({ workbenchId: 'wb', inspect: () => snapshot, adapter: adapter(), runtime })
+    const predecessor = await controller.createWorkItem({ areaId: 'area-a', objective: 'Prepare data', start: true })
+    const input = { areaId: 'area-a', objective: 'Analyze data', requestId: 'dependent', priority: 'high' as const, dependsOn: [predecessor.workItemId] }
+    const item = await controller.createWorkItem(input)
+    expect(item).toMatchObject({ priority: 'high', dependsOn: [predecessor.workItemId] })
+    await expect(controller.createWorkItem(input)).resolves.toEqual(item)
+    await expect(controller.createWorkItem({ ...input, priority: 'low' })).rejects.toThrow('different content')
+    await expect(controller.createWorkItem({ ...input, dependsOn: [] })).rejects.toThrow('different content')
+    await expect(controller.startWorkItem(item.workItemId)).rejects.toThrow('work-item-dependency-not-met:' + predecessor.workItemId)
+    expect(controller.getOrchestrationProjection().activeWorkItems).toContainEqual(expect.objectContaining({
+      workItemId: item.workItemId, status: 'queued', priority: 'high', dependsOn: [predecessor.workItemId],
+    }))
+    const running = controller.getSnapshot().assignments[0]!
+    await send({ type: 'assignment.report', runtimeAssignmentId: running.runtimeAssignmentId!, state: 'ready', summary: 'Prepared' })
+    await expect(controller.startWorkItem(item.workItemId)).resolves.toMatchObject({ workItemId: item.workItemId })
+    await controller.acceptWorkItem(predecessor.workItemId)
+    const next = await controller.createWorkItem({ ...input, requestId: 'another-dependent' })
+    await expect(controller.startWorkItem(next.workItemId)).resolves.toMatchObject({ workItemId: next.workItemId })
+    controller.dispose()
+  })
+
+  it.each([[[], 3], [['maxConcurrentWorkers:2'], 2]] as const)('reserves concurrent starts with preferences %j and a cap of %i', async (preferences, cap) => {
+    const inspect = () => ({ ...snapshot, context: { ...snapshot.context, human: { ...snapshot.context.human, preferences: [...preferences] } } })
+    const runtime = createBayAgentInMemoryWorkerRuntime({ autoComplete: false })
+    runtime.createAssignment = vi.fn(runtime.createAssignment)
+    const controller = new BayAgentController({ workbenchId: 'wb', inspect, adapter: adapter(), runtime })
+    const items = await Promise.all(Array.from({ length: cap + 1 }, (_, index) => controller.createWorkItem({ areaId: 'area-a', objective: 'Job ' + index })))
+    const results = await Promise.allSettled(items.map(item => controller.startWorkItem(item.workItemId)))
+    expect(results.slice(0, cap).every(result => result.status === 'fulfilled')).toBe(true)
+    expect(results[cap]).toMatchObject({ status: 'rejected', reason: { message: `concurrent-worker-cap-reached:${cap}` } })
+    expect(runtime.createAssignment).toHaveBeenCalledTimes(cap)
+    expect(controller.getSnapshot().workItems.find(item => item.workItemId === items[cap]!.workItemId)?.status).toBe('queued')
+    await controller.stopWorkItem(items[0]!.workItemId)
+    await expect(controller.startWorkItem(items[cap]!.workItemId)).resolves.toMatchObject({ workItemId: items[cap]!.workItemId })
+    controller.dispose()
+  })
+
   it('reuses persisted Main identity and single-flights concurrent creation', async () => {
     const create = vi.fn(async ({ workbenchId }) => ({ sessionId: 'main-' + workbenchId }))
     let stored: { sessionId: string } | undefined = { sessionId: 'persisted' }
@@ -235,5 +294,24 @@ describe('Bay Agent Work Item and Worker Runtime', () => {
     expect(reports).toHaveLength(1)
     expect(reports[0]?.payload).toMatchObject({ runtimeEventId: 'envelope-1', runtimeName: 'envelope-runtime', emittedAt: 42 })
     controller.dispose()
+  })
+
+  it('reflects bayAgentMode from preferences and invalidates snapshot when controlPlane fires', () => {
+    const listeners = new Set<() => void>()
+    const controlPlane = { subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) } }
+    let preferences: string[] = []
+    const inspect = () => ({ ...snapshot, context: { ...snapshot.context, human: { ...snapshot.context.human, preferences } } })
+    const runtime = createBayAgentInMemoryWorkerRuntime()
+    const controller = new BayAgentController({ workbenchId: 'wb', inspect, adapter: adapter(), runtime, controlPlane })
+    expect(controller.getSnapshot().bayAgentMode).toBeUndefined()
+    preferences = ['bayAgentMode:on']
+    expect(controller.getSnapshot().bayAgentMode).toBeUndefined() // snapshot cached
+    for (const fn of listeners) fn()
+    expect(controller.getSnapshot().bayAgentMode).toBe(true) // cache busted by controlPlane
+    preferences = []
+    for (const fn of listeners) fn()
+    expect(controller.getSnapshot().bayAgentMode).toBeUndefined()
+    controller.dispose()
+    expect(listeners.size).toBe(0)
   })
 })

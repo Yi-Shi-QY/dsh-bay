@@ -1,6 +1,12 @@
 import type { WorkbenchEditorCatalogRow } from './catalog.ts'
 import { createSessionTab, type GroupNode, type JsonValue, type TabDocument, type SessionBindingV1 } from './model.ts'
 import type { WorkbenchEditorBindingRequirementV1 } from '../module-contract.ts'
+import { sidebarImplementationState } from '../client/sidebar-compatibility.ts'
+import { browserSafeUuid } from '../browser-safe-id.ts'
+
+export function workbenchNativeNavigationState(kind: string, params: unknown): { nativeNavigationId?: string } {
+  return kind === 'timeline' && params !== undefined ? { nativeNavigationId: browserSafeUuid() } : {}
+}
 
 export interface WorkbenchEditorAvailabilityContextV1 {
   readonly hasWorkspace: boolean
@@ -29,6 +35,7 @@ export function editorsAvailableForWorkbenchContext(
 
 /** Render scope does not replace the editor's declared binding requirement. */
 export function createFloatingEditorTab(editor: WorkbenchEditorCatalogRow, id: string, binding?: SessionBindingV1, state: JsonValue = {}): TabDocument {
+  state = sidebarImplementationState(editor, state)
   const requirement = workbenchEditorBindingRequirement(editor)
   const requiresBinding = requirement === 'session' || editor.scope === 'session'
     || (requirement !== 'none' && editor.declaration?.binding?.unbound !== 'available')
@@ -64,11 +71,17 @@ const RESOURCE_ONLY_EDITOR_IDS = new Set([
   'workbench.subagent-chat',
 ])
 
+export function workbenchEditorOpeningMethod(editor: WorkbenchEditorCatalogRow): 'manual' | 'contextual' | 'resource' {
+  if (editor.resourceOnly || RESOURCE_ONLY_EDITOR_IDS.has(editor.id)) return 'resource'
+  if (editor.scope === 'session' && (editor.id === 'workbench.browser' || editor.id === 'workbench.guide')) return 'contextual'
+  return 'manual'
+}
+
 /** Menu availability is a live registration plus this Workbench's visibility preference. */
 export function selectableWorkbenchEditors(editors: readonly WorkbenchEditorCatalogRow[], hidden: readonly string[] = []): readonly WorkbenchEditorCatalogRow[] {
   const hasRootConversationStart = editors.some(editor =>
     editor.id === 'workbench.conversation.start' && editor.scope === 'root')
-  return editors.filter(editor => !editor.resourceOnly && !RESOURCE_ONLY_EDITOR_IDS.has(editor.id) && !hidden.includes(editor.id)
+  return editors.filter(editor => workbenchEditorOpeningMethod(editor) === 'manual' && !hidden.includes(editor.id)
     // The prepared Start renderer is also registered in the Session scope so
     // a bound Start module can keep the native Composer alive. It is a runtime
     // carrier, not a second menu action; the root declaration remains the one

@@ -5,7 +5,7 @@
  * stays in `agent-assembly.ts` because it depends on the DSH loader.
  */
 
-export const AGENT_DEFINITION_SCHEMA_VERSION = 1
+export const AGENT_DEFINITION_SCHEMA_VERSION = 2
 export const AGENT_ID_PATTERN = /^[a-z][a-z0-9-]{1,62}$/u
 export const AGENT_INSTRUCTION_LIMIT = 8000
 export const AGENT_ASSEMBLY_ROUTE = '/api/workbench/agent-assembly'
@@ -15,7 +15,11 @@ export const AGENT_ASSEMBLY_SERVICE = 'workbenchAgentAssembly'
 export const AGENT_ASSEMBLY_READY = 'workbenchAgentAssemblyReady'
 
 export type AgentBasePresetId = 'standard' | 'minimal'
-export type AgentGuestAccess = 'none' | 'read-only' | 'approved'
+export interface AgentCapabilityApprovalV2 {
+  readonly id: string
+  readonly version: string
+  readonly kind: 'tool' | 'skill'
+}
 
 /** One block a person can toggle while assembling an agent. */
 export interface AgentAssemblyBlockV1 {
@@ -27,8 +31,8 @@ export interface AgentAssemblyBlockV1 {
   readonly basePresets: readonly AgentBasePresetId[]
 }
 
-export interface WorkbenchAgentDefinitionV1 {
-  readonly schemaVersion: 1
+export interface WorkbenchAgentDefinitionV2 {
+  readonly schemaVersion: 2
   readonly agentId: string
   readonly name: string
   readonly description: string
@@ -42,11 +46,12 @@ export interface WorkbenchAgentDefinitionV1 {
   /** Extra persona text, rendered after the base persona. */
   readonly instructions?: string
   readonly acceptance?: readonly string[]
-  readonly guestAccess: AgentGuestAccess
   readonly revision: number
-  readonly origin: { readonly kind: 'manual' | 'bay-proposal'; readonly approvedBy?: string; readonly approvedAt?: string }
+  readonly origin: { readonly kind: 'manual' | 'bay-proposal' }
   readonly updatedAt: string
 }
+
+export type WorkbenchAgentDefinitionV1 = WorkbenchAgentDefinitionV2
 
 export interface AgentAssemblyRegistrationV1 {
   readonly workbenchId: string
@@ -57,6 +62,8 @@ export interface AgentAssemblyRegistrationV1 {
   readonly reason?: string
   /** Selected tool or skill ids that no Host executor provides. */
   readonly missing?: readonly string[]
+  readonly approvedCapabilities?: readonly AgentCapabilityApprovalV2[]
+  readonly pendingCapabilities?: readonly string[]
   /** The imported package's source had this revision registered; a person still decides. */
   readonly suggested?: AgentImportSourceV1
 }
@@ -64,7 +71,7 @@ export interface AgentAssemblyRegistrationV1 {
 /** Where an imported registration suggestion came from. Unsigned packages deserve a closer look. */
 export type AgentImportSourceV1 = 'complete' | 'template-signed' | 'template-unsigned'
 
-export type AgentAssemblyValidationKey = `assembly.invalid.${'schemaVersion' | 'agentId' | 'name' | 'description' | 'basePreset' | 'instructions' | 'blocks' | 'tools' | 'skillBlock' | 'skillTool' | 'guestAccess' | 'revision'}`
+export type AgentAssemblyValidationKey = `assembly.invalid.${'schemaVersion' | 'agentId' | 'name' | 'description' | 'basePreset' | 'instructions' | 'blocks' | 'tools' | 'skillBlock' | 'skillTool' | 'revision'}`
 
 export interface AgentAssemblyProblemV1 {
   readonly field: string
@@ -74,7 +81,7 @@ export interface AgentAssemblyProblemV1 {
 }
 
 export class AgentAssemblyError extends Error {
-  constructor(message: string, readonly messageKey: AgentAssemblyValidationKey | 'assembly.requiredField' | 'assembly.missingExecutors' | 'assembly.revisionMissing' | 'assembly.invalidRequest', readonly params?: Record<string, string>) {
+  constructor(message: string, readonly messageKey: AgentAssemblyValidationKey | 'assembly.requiredField' | 'assembly.missingExecutors' | 'assembly.revisionMissing' | 'assembly.invalidRequest' | 'assembly.capabilitiesNeedApproval', readonly params?: Record<string, string>) {
     super(message)
   }
 }
@@ -156,7 +163,7 @@ export function validatePortableAgents(value: unknown): asserts value is Portabl
   const keys = new Set<string>()
   for (const raw of row.definitions) {
     const definition = parseAgentDefinition(raw)
-    if (JSON.stringify(sortKeys(definition)) !== JSON.stringify(sortKeys(raw))) throw new Error('模板包里的 Agent 定义含未知或不规范字段。')
+    if ((raw as { schemaVersion?: unknown }).schemaVersion !== 1 && JSON.stringify(sortKeys(definition)) !== JSON.stringify(sortKeys(raw))) throw new Error('模板包里的 Agent 定义含未知或不规范字段。')
     const key = `${definition.agentId}@${definition.revision}`
     if (keys.has(key)) throw new Error('模板包里的 Agent 修订重复。')
     keys.add(key)
@@ -202,16 +209,16 @@ export function agentDefinitionProblems(definition: WorkbenchAgentDefinitionV1, 
   for (const toolId of definition.tools) if (!knownToolIds.has(toolId)) problems.push({ field: 'tools', message: `工具 ${toolId} 不在当前工作台目录中。`, messageKey: 'assembly.invalid.tools', params: { tool: toolId } })
   if (definition.skills.length > 0 && !definition.blocks.includes('skill')) problems.push({ field: 'skills', message: '选了 Skill 就需要同时启用 Skill 积木。', messageKey: 'assembly.invalid.skillBlock' })
   for (const skillId of definition.skills) if (!definition.tools.includes(skillId)) problems.push({ field: 'skills', message: `Skill ${skillId} 必须同时列在工具中。`, messageKey: 'assembly.invalid.skillTool', params: { skill: skillId } })
-  if (!['none', 'read-only', 'approved'].includes(definition.guestAccess)) problems.push({ field: 'guestAccess', message: '访客权限无效。', messageKey: 'assembly.invalid.guestAccess' })
   if (!Number.isInteger(definition.revision) || definition.revision < 1) problems.push({ field: 'revision', message: '修订号无效。', messageKey: 'assembly.invalid.revision' })
   return problems
 }
 
 /** Parse a file the Host just read. Anything that does not match the schema exactly is rejected, never repaired. */
-export function parseAgentDefinition(value: unknown): WorkbenchAgentDefinitionV1 {
+export function parseAgentDefinition(value: unknown): WorkbenchAgentDefinitionV2 {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Agent 定义不是对象。')
   const row = value as Record<string, unknown>
-  const allowed = new Set(['schemaVersion', 'agentId', 'name', 'description', 'basePreset', 'tools', 'skills', 'blocks', 'instructions', 'acceptance', 'guestAccess', 'revision', 'origin', 'updatedAt'])
+  const legacy = row.schemaVersion === 1
+  const allowed = new Set(['schemaVersion', 'agentId', 'name', 'description', 'basePreset', 'tools', 'skills', 'blocks', 'instructions', 'acceptance', 'revision', 'origin', 'updatedAt', ...(legacy ? ['guestAccess'] : [])])
   if (Object.keys(row).some(key => !allowed.has(key))) throw new Error('Agent 定义含未知字段。')
   const text = (key: string) => { if (typeof row[key] !== 'string') throw new Error(`Agent 定义字段 ${key} 无效。`); return row[key] as string }
   const list = (key: string) => {
@@ -220,18 +227,18 @@ export function parseAgentDefinition(value: unknown): WorkbenchAgentDefinitionV1
     return items as string[]
   }
   if (row.basePreset !== 'standard' && row.basePreset !== 'minimal') throw new Error('Agent 定义的基础模式无效。')
-  if (row.guestAccess !== 'none' && row.guestAccess !== 'read-only' && row.guestAccess !== 'approved') throw new Error('Agent 定义的访客权限无效。')
+  if (legacy && row.guestAccess !== 'none' && row.guestAccess !== 'read-only' && row.guestAccess !== 'approved') throw new Error('Agent 定义的访客权限无效。')
   if (typeof row.revision !== 'number' || !Number.isInteger(row.revision) || row.revision < 1 || row.revision > 999999) throw new Error('Agent 定义的修订号无效。')
   if (row.instructions !== undefined && (typeof row.instructions !== 'string' || !row.instructions)) throw new Error('Agent 定义的模式指令无效。')
   const origin = row.origin as Record<string, unknown> | undefined
   if (typeof origin !== 'object' || origin === null || Array.isArray(origin) || (origin.kind !== 'manual' && origin.kind !== 'bay-proposal')
-    || Object.keys(origin).some(key => !['kind', 'approvedBy', 'approvedAt'].includes(key))
-    || ['approvedBy', 'approvedAt'].some(key => origin[key] !== undefined && typeof origin[key] !== 'string')) throw new Error('Agent 定义的来源无效。')
+    || Object.keys(origin).some(key => key !== 'kind' && !(legacy && (key === 'approvedBy' || key === 'approvedAt')))
+    || ['approvedBy', 'approvedAt'].some(key => legacy && origin[key] !== undefined && typeof origin[key] !== 'string')) throw new Error('Agent 定义的来源无效。')
   const updatedAt = text('updatedAt')
   if (!Number.isFinite(Date.parse(updatedAt))) throw new Error('Agent 定义的更新时间无效。')
-  if (row.schemaVersion !== AGENT_DEFINITION_SCHEMA_VERSION) throw new Error('不支持的 Agent 定义版本。')
-  const definition: WorkbenchAgentDefinitionV1 = {
-    schemaVersion: 1,
+  if (row.schemaVersion !== 1 && row.schemaVersion !== AGENT_DEFINITION_SCHEMA_VERSION) throw new Error('不支持的 Agent 定义版本。')
+  const definition: WorkbenchAgentDefinitionV2 = {
+    schemaVersion: AGENT_DEFINITION_SCHEMA_VERSION,
     agentId: text('agentId'),
     name: text('name'),
     description: text('description'),
@@ -241,9 +248,8 @@ export function parseAgentDefinition(value: unknown): WorkbenchAgentDefinitionV1
     blocks: list('blocks'),
     ...(row.instructions === undefined ? {} : { instructions: row.instructions as string }),
     ...(row.acceptance === undefined ? {} : { acceptance: list('acceptance') }),
-    guestAccess: row.guestAccess,
     revision: row.revision,
-    origin: { kind: origin.kind, ...(typeof origin.approvedBy === 'string' ? { approvedBy: origin.approvedBy } : {}), ...(typeof origin.approvedAt === 'string' ? { approvedAt: origin.approvedAt } : {}) },
+    origin: { kind: origin.kind },
     updatedAt,
   }
   const structural = agentDefinitionProblems(definition, new Set(definition.tools)).filter(problem => problem.field !== 'tools')

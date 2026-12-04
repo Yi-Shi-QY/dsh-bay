@@ -1,7 +1,9 @@
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { buildExport, bundlePlatform, verifyWorkbenchBundleForCreator } from './host-workbench-bundle-route.ts'
 import { WORKBENCH_COMPLETE_EXTENSIONS, type CompleteExtensions } from './host-complete-extensions.ts'
 import { WORKBENCH_DIRECTORY_SERVICE } from './workbench-directory-contract.ts'
@@ -38,19 +40,22 @@ async function candidatePath(cwd: string | undefined, input: string, type: 'dire
 export function installWorkbenchCreatorPackageTool(ctx: Context): (() => void) | undefined {
   const tools = ctx.get('tools', false)
   const presets = ctx.get('agentPresets', false)
-  if (!tools || !presets) return undefined
+  const agents = ctx.get('agents', false)
+  if (!tools || !presets || !agents) return undefined
+  const registry = new AgentToolRegistry()
   const isCreator = (session: Parameters<typeof presets.presetForSession>[0]) => {
     const preset = presets.presetForSession(session) ?? presets.defaultId
     return preset === 'cordis' || preset === 'creator' || preset === 'workbench-creator'
   }
-  return tools.register(defineTool({
+  const disposeTool = registry.register(defineTool({
     name: 'workbench_package_check',
-    description: 'Creator-only distribution preflight. Check an extension source directory or final .tgz (extension), dry-run a complete/template export of this Session’s Workbench (export), or verify an original .dshbay.zip (archive). Use only with the owner’s request. Returns blockers and next steps; never installs, imports, or saves an archive.',
+    description: 'Creator-only package preflight. Check an extension directory or .tgz and report its declared DSH sidebar editors, dry-run a Workbench export, or verify an original .dshbay.zip. Returns blockers and runtime verification steps.',
     parameters: {
       action: { type: 'string', enum: ['extension', 'export', 'archive'], required: true },
       path: { type: 'string', description: 'Path relative to the Session root. Extension defaults to "."; archive requires a .dshbay.zip path.' },
       kind: { type: 'string', enum: ['template', 'complete'], description: 'For export only; defaults to complete.' },
       platform: { type: 'string', enum: ['win32', 'darwin', 'linux'], description: 'Target system; defaults to this Host. Dependencies are checked on this Host only.' },
+      requireSidebar: { type: 'boolean', description: 'For extension checks, require every declared editor to opt into the DSH right sidebar and use a supported binding.' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }] },
     async execute(args, exec) {
@@ -67,15 +72,25 @@ export function installWorkbenchCreatorPackageTool(ctx: Context): (() => void) |
           const input = args.path ?? '.'
           const kind = /\.tgz$/iu.test(input) ? 'artifact' : 'source'
           const file = await candidatePath(agent.session.header.cwd, input, kind === 'source' ? 'directory' : 'file', 64 * 1024 * 1024)
-          const { dependency, platforms } = await extensions.inspectCandidate(file, kind, signal)
+          const { dependency, platforms, sidebarEditorIds } = await extensions.inspectCandidate(file, kind, signal)
+          const editorIds = dependency.editorScopes.map(row => row.editorId)
+          const sidebarDeclared = new Set(sidebarEditorIds)
+          const missingSidebar = editorIds.filter(id => !sidebarDeclared.has(id))
           const blockers = [
             ...(dependency.exportPolicy === 'embed' ? [] : [`扩展声明为 ${dependency.exportPolicy}，不会随工作台离线迁移。`]),
             ...(platforms.includes(platform) ? [] : [`扩展未声明支持 ${platform}。`]),
           ]
+          if (args.requireSidebar && editorIds.length === 0) blockers.push('扩展需要声明至少一个内页。')
+          if (args.requireSidebar && missingSidebar.length > 0) {
+            blockers.push(`以下内页缺少可用的 DSH 侧栏声明：${missingSidebar.join('、')}。请检查 presentation.sidebar 和绑定类型。`)
+          }
           return { action, status: blockers.length ? 'blocked' : 'passed', targetPlatform: platform, blockers,
-            packageName: dependency.packageName, version: dependency.version, editorIds: dependency.editorScopes.map(row => row.editorId), exportPolicy: dependency.exportPolicy,
+            packageName: dependency.packageName, version: dependency.version, editorIds, exportPolicy: dependency.exportPolicy,
+            sidebar: { declaredEditorIds: sidebarEditorIds, runtime: 'unverified' },
             artifactSha256: dependency.archiveSha256, runtimeFiles: dependency.runtimeFiles, platforms, requires: dependency.requires,
-            next: blockers.length ? hints.extension! : '在独立测试 Profile 装载制品并添加内页，然后检查完整工作台导出；静态检查不验证扩展已启用、内页状态或业务功能。' }
+            next: blockers.length ? hints.extension! : sidebarEditorIds.length > 0
+              ? '在独立测试 Profile 安装同一制品。分别从工作台和普通模式右侧栏打开声明的内页，验证正文、主要动作及启停恢复。'
+              : '在独立测试 Profile 安装制品并添加内页，然后检查完整工作台导出。' }
         }
         const attachments = ctx.get('attachments', false)
         const verify = (bytes: Uint8Array) => verifyWorkbenchBundleForCreator(bytes, { platform, extensions, attachments, signal, onStage: value => { stage = value } })
@@ -104,5 +119,18 @@ export function installWorkbenchCreatorPackageTool(ctx: Context): (() => void) |
       }
     },
     presentCall: () => ({ card: 'generic', kind: 'read', title: '检查工作台分发' }),
-  }), { when: ({ agent }) => !currentWorkbenchExecutionOrigin() && isCreator(agent.session) })
+  }))
+  const sync = (agent: Agent) => registry.set(agent, isCreator(agent.session) ? ['workbench_package_check'] : [])
+  const disposeRegistry = tools.include(registry)
+  const disposeCreated = ctx.on('agent/created', ({ agent }) => { sync(agent); return undefined })
+  const disposeSelected = ctx.on('agent-preset/selected', (sessionId) => {
+    for (const agent of agents.list()) if (agent.id === sessionId) sync(agent)
+  })
+  for (const agent of agents.list()) sync(agent)
+  return () => {
+    disposeSelected()
+    disposeCreated()
+    disposeRegistry()
+    disposeTool()
+  }
 }

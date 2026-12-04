@@ -81,6 +81,27 @@ it('asks for each of three Area conversation pages and limits choices to the Are
   expect(f.createWorkspaceSession).not.toHaveBeenCalled()
 })
 
+it('does not poll the retired complete-package endpoint from the desktop frame', async () => {
+  const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ value: [] }))
+  const f = fixture()
+  const frame = {
+    ...f.frame,
+    workbenchDirectory: {
+      ...f.frame.workbenchDirectory,
+      pickParentDirectory: async () => undefined,
+    },
+  } as WorkbenchFrameProps
+
+  try {
+    const view = render(<WorkbenchFrame {...frame} />)
+    await act(async () => { await Promise.resolve() })
+    expect(fetcher.mock.calls.some(([input]) => String(input).includes('/api/workbench/complete/v5'))).toBe(false)
+    view.unmount()
+  } finally {
+    fetcher.mockRestore()
+  }
+})
+
 it('resolves one pending page even when older pages share the same pending identity', () => {
   const layout = defaultLayout()
   if (layout.root.kind !== 'group') throw new Error('Expected Area')

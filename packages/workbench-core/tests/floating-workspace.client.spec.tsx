@@ -159,6 +159,20 @@ it('queues background direct-Area events without switching workbenches and drops
   runtime.setSurface(false); expect(runtime.pendingAreaRoutes.size).toBe(0)
 })
 
+it('keeps background navigation events from two occurrences of the same conversation', () => {
+  const runtime = createFloatingWorkspaceRuntime()
+  const binding = { workspaceId: 'workspace', sessionId: 'same-session' }
+  runtime.retain('one', { ...tab('first'), sessionId: binding.sessionId, binding })
+  runtime.retain('one', { ...tab('second'), sessionId: binding.sessionId, binding })
+  runtime.setSurface(true, 'two')
+  const request = { workbenchId: 'one', binding, kind: 'timeline', options: { trigger: 'automatic', eventId: 'same-event' } }
+
+  expect(runtime.route?.({ ...request, sourceId: 'first' })).toBe(true)
+  expect(runtime.route?.({ ...request, sourceId: 'second' })).toBe(true)
+  expect(runtime.route?.({ ...request, sourceId: 'first' })).toBe(true)
+  expect([...runtime.pendingAreaRoutes.values()].map(value => value.sourceId)).toEqual(['first', 'second'])
+})
+
 it('preserves hidden Area state until the normal layout save accepts it', () => {
   const runtime = createFloatingWorkspaceRuntime(); runtime.retain('one', tab())
   runtime.updateState('temporary', { draft: 'background output' }, 'one')

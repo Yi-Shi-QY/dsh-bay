@@ -28,9 +28,11 @@ workbench.editor.session pages. Keep package.json.name, Cordis plugin name, Slot
 DSH moduleName identical; put declaration and extension identity in
 the Slot inject() workbenchEditor metadata because arbitrary Slot options are dropped.
 Keep manifest editorIds, runtime extension.editorIds, and actual Slot IDs identical and
-unique. Treat module activation scope (root/session/area) separately from editor render
-scope (root/session). Use the exact owner workspaceId/sessionId supplied by Core; never
-guess the global current Session or create one merely by opening a page. Declare binding,
+unique. Use presentation.sidebar in the existing declaration to expose compatible pages
+in the native right sidebar. Check the same installed artifact in both surfaces. Treat
+module activation scope separately from editor render scope. Use the owner sessionId
+supplied by Core and avoid inferring it from the global current Session.
+Workbench-specific IDs and hooks may be absent in the sidebar. Declare binding,
 unbound, state maxBytes/restore/share, lifecycle and conversation resource policies.
 In the 18.0 Workbench model an Area is a project-directory association and may contain
 many independent Sessions; it is not a representative Session. Use the session-client

@@ -54,6 +54,7 @@ export interface WorkbenchEditorOwnerProps {
    * a tab in DSH's global Sidebar.
    */
   openNativeTab?(kind: string, options?: Record<string, unknown>): boolean | void
+  canOpenSidebarTab?(kind: string): boolean
   /** Route a DSH Conversation resource into this Area, preserving explicit native fallback separately from rejection. */
   openConversationResource?(address: string, placement?: Record<string, unknown>, source?: WorkbenchResourceSourceV1): WorkbenchResourceRouteResult
   forkAt?(seq: number): void

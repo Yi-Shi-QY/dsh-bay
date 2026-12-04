@@ -12,9 +12,9 @@ import { createWorkbenchNativeAreaSlotRenderer } from '../src/client/native-area
 
 const source = <T,>(value: T) => ({ getSnapshot: () => value, subscribe: () => () => {} })
 
-/** Real RC2 content/header/view components; only remote data and leaf controls are fixtures. */
-function fixture(frame: 'official' | 'absent' | 'broken' = 'official') {
-  const session = source({ blank: false, openState: 'open', running: false, awaitingFirstTurn: false, promptAttempted: false })
+/** Real DSH content/header/view components; only remote data and leaf controls are fixtures. */
+function fixture(frame: 'official' | 'absent' | 'broken' = 'official', blank = false) {
+  const session = source({ blank, openState: 'open', running: false, awaitingFirstTurn: false, promptAttempted: false })
   const conversation = source({ views: {}, activeTargets: new Set<string>() })
   const reference = { sessionId: 'session-a', binding: { ctx: {}, session }, ready: Promise.resolve(), release: vi.fn() }
   const childReference = { ...reference, sessionId: 'child-b', binding: { ctx: {}, session } }
@@ -42,7 +42,7 @@ function fixture(frame: 'official' | 'absent' | 'broken' = 'official') {
     children: { 'conversation.view': { kind: 'list', scope: 'session' } },
     store: { create: createStore },
     inject: () => ({
-      hooks: { conversationViews: source([{ id: 'chat' }, { id: 'trajectory' }]), inspectCall: source(undefined) },
+      hooks: { conversationViews: source([{ id: 'chat' }, { id: 'trajectory' }]), inspectCall: source(undefined), inspectRequest: source(undefined) },
       bindDraftPersistence: () => () => {}, openView: vi.fn(),
     }),
   }
@@ -73,7 +73,15 @@ function fixture(frame: 'official' | 'absent' | 'broken' = 'official') {
     ...factory.children, ...sessionBody.children, ...header.children,
     'conversation.header': { kind: 'single', scope: 'session-maybe' },
   }
-  const root = source({ hooks: { sessions: source({ byId: { 'session-a': { cwd: '/project', blank: false } } }), sessionStatus: source(new Map()), workspaces: source({ phase: 'ready', items: [] }) }, keyedHooks: {}, props: {} })
+  const root = source({
+    hooks: {
+      sessions: source({ byId: { 'session-a': { cwd: '/project', blank } } }),
+      sessionStatus: source(new Map()),
+      workspaces: source({ phase: 'ready', items: [] }),
+      theme: source({ active: {} }),
+    },
+    keyedHooks: {}, props: {},
+  })
   const bound = source({ key: 'session-a', ctx: reference.binding.ctx, hooks, keyedHooks: {}, props: { sessionId: 'session-a', inputActions: { persistDraft: vi.fn() } } })
   const childBound = source({ ...bound.getSnapshot(), key: 'child-b', ctx: childReference.binding.ctx, props: { ...bound.getSnapshot().props, sessionId: 'child-b' } })
   const absent = source({ key: undefined, hooks: absentHooks, keyedHooks: {}, props: { sessionId: undefined } })
@@ -93,7 +101,7 @@ function fixture(frame: 'official' | 'absent' | 'broken' = 'official') {
   return { context, reference, createStore }
 }
 
-describe('real RC2 Conversation components inside Workbench', () => {
+describe('real DSH Conversation components inside Workbench', () => {
   const expectedDecorationError = (event: ErrorEvent) => {
     if (event.error?.message === 'broken decoration') event.preventDefault()
   }
@@ -132,6 +140,20 @@ describe('real RC2 Conversation components inside Workbench', () => {
     await waitFor(() => expect(placeConversation).toHaveBeenCalledWith({ workspaceId: 'workspace-a', presentation: 'start' }))
     expect(document.querySelector('[data-conversation-scroll]')).not.toBeNull()
     expect(document.querySelector('[data-factory-error]')).toBeNull()
+  })
+
+  it('docks the native composer in blank Bay Agent conversations while regular blank conversations use the hero', async () => {
+    const { context } = fixture('official', true)
+    const Conversation = createWorkbenchOfficialAreaEditors(context as never).conversation as ComponentType<any>
+    const owner = { sessionId: 'session-a', state: {}, setState: vi.fn() }
+    const { container } = render(<>
+      <Conversation {...owner} instanceId="bay-agent-main" areaId="floating:bay-agent-main" areaClaim="bay-agent-main" />
+      <Conversation {...owner} instanceId="conversation-a" areaId="area-a" areaClaim="claim-a" />
+    </>)
+    const phase = (instanceId: string) => container.querySelector(`[data-workbench-conversation-instance="${instanceId}"] [data-conversation-content]`)?.getAttribute('data-content-phase')
+    await waitFor(() => expect(phase('bay-agent-main')).toBe('active'))
+    expect(phase('conversation-a')).toBe('hero')
+    expect(screen.getAllByRole('textbox', { name: 'Composer' })).toHaveLength(2)
   })
 
   it.each(['area', 'floating'] as const)('renders real Conversation and Trajectory content in %s occurrences', async placement => {

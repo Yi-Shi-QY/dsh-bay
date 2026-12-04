@@ -22,9 +22,9 @@
       "kind": "extension",
       "delivery": "direct-source",
       "version": "0.1.0",
-      "coreCompatibility": ">=0.1.1 <0.1.3",
-      "dshGeneration": "0.2.2-rc.3",
-      "upstreamCommit": "ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c",
+      "coreCompatibility": "0.1.3-alpha.1",
+      "dshGeneration": "0.2.3-alpha.3",
+      "upstreamCommit": "841f76d3c51966375ebed9b25512ebce4ac02079",
       "activation": "restart-only",
       "scope": "root",
       "editorIds": [
@@ -55,7 +55,8 @@
             "reacquire": "on-visible"
           },
           "presentation": {
-            "floating": true
+            "floating": true,
+            "sidebar": true
           }
         }
       ],

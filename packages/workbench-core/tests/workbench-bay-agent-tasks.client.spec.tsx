@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WorkbenchBayAgentTasks } from '../src/foundation/WorkbenchBayAgentTasks.tsx'
 import type { BayAgentControllerSnapshotV1, BayAgentControllerV1 } from '../src/foundation/workbench-bay-agent-work.ts'
@@ -23,11 +23,6 @@ const emptySnapshot: BayAgentControllerSnapshotV1 = {
     recentDecisions: [],
     recentEvents: [],
   },
-  agentModes: [{ id: 'standard', name: 'Standard' }, { id: 'creator', name: 'Creator' }],
-  agentModeCapabilities: [
-    { id: 'standard', name: 'Standard', known: true, compaction: false, toolResultPruner: false, ptc: false, subagents: false },
-    { id: 'creator', name: 'Creator', known: true, compaction: false, toolResultPruner: false, ptc: false, subagents: false },
-  ],
 }
 
 const controller = (): BayAgentControllerV1 => ({
@@ -45,45 +40,69 @@ const controller = (): BayAgentControllerV1 => ({
   listAttention: () => [],
 })
 
-function renderTasks(snapshot = emptySnapshot, instance = controller()) {
-  render(<WorkbenchBayAgentTasks controller={instance} snapshot={snapshot} workspaces={[{ workspaceId: 'workspace-a', title: 'Project A' }]} openWorker={() => {}} />)
+function renderTasks(snapshot = emptySnapshot, instance = controller(), openWorker = vi.fn()) {
+  render(<WorkbenchBayAgentTasks controller={instance} snapshot={snapshot} workspaces={[]} openWorker={openWorker} />)
   return instance
 }
 
-it('shows a non-blocking warning when the selected Worker preset has no compaction', () => {
+it('renders the work item sidebar when there are no tasks', () => {
   renderTasks()
-  expect(screen.getByRole('status')).toBeTruthy()
-  fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'Long running task' } })
-  expect((screen.getAllByRole('button').at(-1) as HTMLButtonElement).disabled).toBe(false)
+  expect(screen.getByText('Bay Agent 工作项')).toBeTruthy()
+  expect(screen.getByText('还没有工作项')).toBeTruthy()
 })
 
-it('updates the warning when the Worker mode changes and keeps the selected mode intact', () => {
-  const snapshot = {
+it('opens the assigned Worker conversation and stops the active task', async () => {
+  const openWorker = vi.fn()
+  const instance = renderTasks({
     ...emptySnapshot,
-    agentModeCapabilities: [
-      { id: 'standard', name: 'Standard', known: true, compaction: false, toolResultPruner: false, ptc: false, subagents: false },
-      { id: 'creator', name: 'Creator', known: true, compaction: true, toolResultPruner: true, ptc: false, subagents: false },
+    workItems: [{ workItemId: 'task-a', workbenchId: 'wb', areaId: 'area-a', objective: 'Collect evidence',
+      inputs: [], successCriteria: [], status: 'running', currentAssignmentId: 'assignment-a', createdAt: 1, updatedAt: 1 }],
+    assignments: [{ assignmentId: 'assignment-a', workItemId: 'task-a', areaId: 'area-a', runtimeName: 'test',
+      workerSessionId: 'worker-a', state: 'running', reportSummary: 'Read the source', createdAt: 1 }],
+  }, controller(), openWorker)
+  expect(screen.getByText('Collect evidence')).toBeTruthy()
+  expect(screen.getByText(/Read the source/)).toBeTruthy()
+  fireEvent.click(screen.getByTitle('打开对话'))
+  expect(openWorker).toHaveBeenCalledWith('worker-a')
+  fireEvent.click(screen.getByTitle('停止'))
+  await waitFor(() => expect(instance.stopWorkItem).toHaveBeenCalledWith('task-a'))
+})
+
+it('shows a native permission request with an entry to its Worker conversation', () => {
+  const openWorker = vi.fn()
+  renderTasks({
+    ...emptySnapshot,
+    assignments: [{ assignmentId: 'assignment-a', workItemId: 'task-a', areaId: 'area-a', runtimeName: 'test',
+      workerSessionId: 'worker-a', state: 'running', nativeInputPending: true, createdAt: 1 }],
+    attention: [{ attentionId: 'approval', assignmentId: 'assignment-a', workItemId: 'task-a', areaId: 'area-a',
+      kind: 'needs_input', question: 'Approve the operation', status: 'open', createdAt: 1 }],
+  }, controller(), openWorker)
+  expect(screen.getByText('Approve the operation')).toBeTruthy()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '打开 Worker 对话' }))
+  expect(openWorker).toHaveBeenCalledWith('worker-a')
+})
+
+it('labels tasks awaiting operator confirmation', () => {
+  renderTasks({
+    ...emptySnapshot,
+    workItems: [{ workItemId: 'task-a', workbenchId: 'wb', areaId: 'area-a', objective: 'Review the output',
+      inputs: [], successCriteria: [], status: 'needs_input', createdAt: 1, updatedAt: 1 }],
+  })
+  expect(screen.getByText('待确认')).toBeTruthy()
+})
+
+it('keeps multiple attention requests visible and routes a reply to the chosen request', async () => {
+  const instance = renderTasks({
+    ...emptySnapshot,
+    attention: [
+      { attentionId: 'first', workItemId: 'task-a', areaId: 'area-a', kind: 'needs_input', question: 'Which draft should I use?', status: 'open', createdAt: 1 },
+      { attentionId: 'second', workItemId: 'task-b', areaId: 'area-a', kind: 'needs_input', question: 'What format should I use?', status: 'open', createdAt: 2 },
     ],
-  }
-  const instance = renderTasks(snapshot)
-  expect(screen.getByRole('status')).toBeTruthy()
-  fireEvent.change(screen.getAllByRole('combobox')[2], { target: { value: 'creator' } })
-  expect(screen.queryByRole('status')).toBeNull()
-  fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'Keep selected mode' } })
-  fireEvent.submit(screen.getAllByRole('textbox')[0].closest('form')!)
-  expect(instance.createWorkItem).toHaveBeenCalledWith(expect.objectContaining({ agentPreset: 'creator' }))
-})
-
-it('reports unknown Worker capabilities without blocking task creation', () => {
-  const snapshot = {
-    ...emptySnapshot,
-    agentModeCapabilities: [{ id: 'standard', name: 'Standard', known: false, compaction: false, toolResultPruner: false, ptc: false, subagents: false }],
-  }
-  const instance = renderTasks(snapshot)
-  expect(screen.getByRole('status')).toBeTruthy()
-  const createButton = screen.getAllByRole('button').at(-1) as HTMLButtonElement
-  expect(createButton.disabled).toBe(true)
-  fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'Task with unknown capability' } })
-  expect(createButton.disabled).toBe(false)
-  expect(instance.createWorkItem).not.toHaveBeenCalled()
+  })
+  const request = screen.getByText('Which draft should I use?').parentElement!
+  expect(screen.getByText('What format should I use?')).toBeTruthy()
+  fireEvent.change(within(request).getByRole('textbox'), { target: { value: 'Use the latest draft.' } })
+  fireEvent.click(within(request).getByRole('button', { name: '答复并恢复' }))
+  await waitFor(() => expect(instance.resolveAttention).toHaveBeenCalledWith('first', 'Use the latest draft.'))
 })

@@ -48,7 +48,7 @@ function percentage(t: WorkbenchTranslate, value: number, total: number): string
 
 export function WorkbenchToolGatewayDialog({ gateway, workbenchId, workbenchName, onClose, editors = [], returnFocusRef, embedded = false }: {
   gateway: WorkbenchToolGatewayV1; workbenchId: string; workbenchName: string; onClose: () => void
-  editors?: readonly WorkbenchEditorCatalogRow[]; returnFocusRef?: RefObject<HTMLElement>
+  editors?: readonly WorkbenchEditorCatalogRow[]; returnFocusRef?: RefObject<HTMLElement | null>
   /** Rendered inside the agent assembly dialog, without its own overlay. */
   embedded?: boolean
 }) {

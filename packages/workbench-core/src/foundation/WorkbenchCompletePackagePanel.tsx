@@ -49,9 +49,9 @@ function CompletePackagePanel({ workbenchId, mode = 'import', sourceControl, sum
   const [busy, setBusy] = useState(false)
   const [targetPlatform, setTargetPlatform] = useState<CompletePlatform>('win32')
   const pending = useRef(false)
-  const handledSelection = useRef<number>()
+  const handledSelection = useRef<number>(undefined)
   useEffect(() => { onImportBusyChange?.(busy) }, [busy, onImportBusyChange])
-  const uploadAbort = useRef<AbortController>()
+  const uploadAbort = useRef<AbortController>(undefined)
   const exportRequestId = useRef('export-' + browserSafeUuid())
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; uploadAbort.current?.abort() } }, [])
@@ -174,34 +174,5 @@ function CompletePackagePanel({ workbenchId, mode = 'import', sourceControl, sum
     {mode === 'import' ? <WorkbenchImportFlow transfer={transfer} job={activeJob} busy={busy} browser={browser} disabled={disabled || browser && !workbenchId} unifiedPicker={unifiedPicker === true} {...(editors ? { editors } : {})} onFile={chooseFile} onChange={patch => setTransfer(current => ({ ...current, ...patch }))} onSelectParent={selectParent} onStart={startImport} onPause={() => uploadAbort.current?.abort(new WorkbenchMessageError('transfer.uploadPaused'))} onNew={() => { setTransfer({ folderName: '' }); setError(undefined) }} jobActions={jobActions} /> : null}
     {error ? <p className={sharing.error} role="alert"><IconWarningOutlineMedium size={16} />{workbenchNoticeText(t, error)}</p> : null}
     {mode !== 'import' ? <section className={sharing.jobs} aria-label={t('transfer.fullPackageJobs')}><div className={sharing.sectionHeading}><h3><IconClockOutlineMedium size={17} />{mode === 'history' ? t('transfer.importHistory') : t('transfer.exportHistory')}</h3><span>{shownJobs.length} {t('transfer.jobsStatusUpdatesAutomatically')}</span></div><div className={sharing.jobList}>{shownJobs.map(job => <WorkbenchCompleteJob key={job.id} job={job} busy={busy} disabled={disabled} {...jobActions} />)}</div>{!shownJobs.length ? <div className={sharing.empty}><IconClockOutlineMedium size={24} /><p>{mode === 'history' ? t('transfer.emptyImportHistory') : t('transfer.emptyExportHistory')}</p></div> : null}</section> : null}
-  </section>
-}
-/** Mount in the DSH desktop shell, including while a browser owns the workbench. */
-export function WorkbenchImportDirectoryRequests({ pickParentDirectory }: { pickParentDirectory: () => Promise<string | undefined> }) {
-  const { t } = useWorkbenchLocale()
-  const client = useMemo(() => createWorkbenchCompleteClient(), [])
-  const [requests, setRequests] = useState<CompletePackageDirectoryRequest[]>([]), [error, setError] = useState<WorkbenchNotice>(), [busy, setBusy] = useState(false)
-  useEffect(() => {
-    const abort = new AbortController(); let pending = false
-    const refresh = async () => { if (pending) return; pending = true
-      try { const result = await client.request<CompletePackageDirectoryRequest[]>({ action: 'directory-pending' }, abort.signal); if (!abort.signal.aborted) setRequests(result) }
-      catch { /* The directory service may still be starting; retry without interrupting the desktop. */ }
-      finally { pending = false }
-    }
-    void refresh(); const timer = setInterval(() => { void refresh() }, 2500)
-    return () => { abort.abort(); clearInterval(timer) }
-  }, [client])
-  if (!requests.length) return null
-  const complete = async (request: CompletePackageDirectoryRequest, cancel = false) => {
-    setBusy(true); setError(undefined)
-    try {
-      const parentPath = cancel ? undefined : await pickParentDirectory()
-      await client.request({ action: 'directory-complete', id: request.id, ...(parentPath ? { parentPath } : { cancelled: true }) })
-      setRequests(current => current.filter(row => row.id !== request.id))
-    } catch (reason) { setError(errorNotice(reason)) } finally { setBusy(false) }
-  }
-  return <section className={css.notice} aria-label={t('transfer.browserImportFolderRequests')}><strong>{t('transfer.theBrowserIsWaitingForAnImport')}</strong>
-    {requests.map(request => <div className={css.noticeActions} key={request.id}><span>{request.workbenchId ? t('transfer.workbenchRequest', { id: request.workbenchId }) : t('transfer.newWorkbench')}</span><button className={css.primaryButton} disabled={busy} onClick={() => { void complete(request) }}>{t('transfer.chooseDestinationFolder')}</button><button className={css.secondaryButton} disabled={busy} onClick={() => { void complete(request, true) }}>{t('transfer.cancelRequest')}</button></div>)}
-    {error ? <p role="alert">{workbenchNoticeText(t, error)}</p> : null}
   </section>
 }

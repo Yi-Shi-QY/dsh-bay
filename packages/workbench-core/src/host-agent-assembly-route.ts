@@ -23,11 +23,15 @@ export function installAgentAssemblyRoute(connection: HostConnectionHandle, stor
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
       const workbenchId = typeof body.workbenchId === 'string' ? body.workbenchId : ''
       if (!workbenchId) throw new AgentAssemblyError('缺少工作台身份。', 'assembly.invalidRequest')
-      const actor = access?.resolve(request.headers)
-      if (access && actor) access.authorize(actor, body.action === 'list' ? 'view' : 'layout', { workbenchId })
-      if (body.action !== 'list' && actor && actor.actor === 'lan-guest') throw new WorkbenchAccessError('agent-assembly-denied', '访客不能组装或注册专用 Agent。')
+      if (!access) throw new WorkbenchAccessError('agent-assembly-unavailable', '工作台权限服务不可用。', 503)
+      const actor = access.resolve(request.headers)
+      const isRead = body.action === 'list' || body.action === 'catalog'
+      access.authorize(actor, isRead ? 'view' : 'layout', { workbenchId })
+      if (!isRead && actor.actor === 'lan-guest') throw new WorkbenchAccessError('agent-assembly-denied', '访客不能组装或批准专用 Agent。')
       const value = body.action === 'list'
         ? store.list(workbenchId)
+        : body.action === 'catalog'
+          ? store.catalog()
         : body.action === 'portable'
           ? store.portable(workbenchId)
         : body.action === 'save'
@@ -41,10 +45,13 @@ export function installAgentAssemblyRoute(connection: HostConnectionHandle, stor
             skills: strings(body.skills),
             blocks: strings(body.blocks),
             ...(typeof body.instructions === 'string' ? { instructions: body.instructions } : {}),
-            guestAccess: guestAccess(body.guestAccess),
           })
-          : body.action === 'register' || body.action === 'unregister'
-            ? await registration(store, body.action, workbenchId, text(body, 'agentId'), revision(body.revision))
+          : body.action === 'register'
+            ? await (Array.isArray(body.capabilityIds)
+              ? store.approveAndRegisterRevision(workbenchId, text(body, 'agentId'), revision(body.revision), strings(body.capabilityIds))
+              : store.registerRevision(workbenchId, text(body, 'agentId'), revision(body.revision)))
+            : body.action === 'unregister'
+              ? await registration(store, 'unregister', workbenchId, text(body, 'agentId'), revision(body.revision))
             : undefined
       if (value === undefined) throw new AgentAssemblyError('不支持的组装操作。', 'assembly.invalidRequest')
       return Response.json({ value }, { headers: { 'cache-control': 'no-store' } })
@@ -65,10 +72,6 @@ function text(body: Record<string, unknown>, key: string): string {
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
-}
-
-function guestAccess(value: unknown): WorkbenchAgentDefinitionV1['guestAccess'] {
-  return value === 'read-only' || value === 'approved' ? value : 'none'
 }
 
 function revision(value: unknown): number {

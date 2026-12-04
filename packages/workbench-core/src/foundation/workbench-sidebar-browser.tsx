@@ -4,7 +4,7 @@ import type { ContextMenuButtonProps, ContextMenus } from '@deepseek-ai/dsh-clie
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { IconEllipsisOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import { type SessionListState as ProjectedSessionListState, projectWorkbenchSidebarSessions } from './workbench-sidebar-session-list.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionListState, SessionSearchResultItem } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -158,14 +158,13 @@ export function WorkbenchSidebarBrowser({
   const labels = language === undefined || language === 'zh' ? workspaceZh : workspaceEn
   const translate = useMemo(() => workspaceTranslate.bind(undefined, t, labels), [t, labels])
   const routeSnapshot = useSyncExternalStore(routing.subscribe, routing.getSnapshot, routing.getSnapshot)
-  const storeRef = useRef<ReturnType<ReturnType<typeof createWorkspaceViewStore>['create']>>()
+  const storeRef = useRef<ReturnType<ReturnType<typeof createWorkspaceViewStore>['create']>>(undefined)
   if (storeRef.current === undefined) storeRef.current = createWorkspaceViewStore().create('workbench-mode')
   const store = storeRef.current
-  const useStore = <T,>(selector: (state: ReturnType<typeof store.getSnapshot>) => T): T => useSyncExternalStore(
-    store.subscribe,
-    () => selector(store.getSnapshot()),
-    () => selector(store.getSnapshot()),
-  )
+  // Publish one cached view snapshot to the tree. Apply selectors in render
+  // so an allocating selector cannot turn a store notification into a loop.
+  const view = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+  const useStore = <T,>(selector: (state: typeof view) => T): T => selector(view)
   // The upstream browser may read `current` for row emphasis and expansion.
   // Project the focused Workbench binding instead of DSH's global current.
   const officialList = useSessions(state => state)
@@ -174,7 +173,7 @@ export function WorkbenchSidebarBrowser({
     officialList, routeSnapshot.focusedSessionId as SessionId | undefined, pending,
   ), [officialList, routeSnapshot.focusedSessionId, pending])
   const useAreaSessions = <T,>(selector: (state: ProjectedSessionListState) => T): T => selector(areaList)
-  const shortcutStateRef = useRef<ReturnType<typeof createWorkspaceShortcutControls>['state']>()
+  const shortcutStateRef = useRef<ReturnType<typeof createWorkspaceShortcutControls>['state']>(undefined)
   if (shortcutStateRef.current === undefined) shortcutStateRef.current = createWorkspaceShortcutControls().state
   const shortcutState = shortcutStateRef.current
   const shortcutSnapshot = useSyncExternalStore(
@@ -241,7 +240,7 @@ export function WorkbenchSidebarBrowser({
   }
   const renderFactorySlot: WorkspaceBrowserProps['renderFactorySlot'] = (name, props) => {
     if (name !== 'contextMenu.button' || contextMenus === undefined) return null
-    const button = props as ContextMenuButtonProps
+    const button = props as ContextMenuButtonProps & { className?: string }
     return <WorkbenchContextMenuButton
       contextMenus={contextMenus}
       target={button.target}

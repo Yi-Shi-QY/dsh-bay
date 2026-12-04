@@ -7,6 +7,10 @@ describe('selectable Workbench editors', () => {
     const editors: WorkbenchEditorCatalogRow[] = [
       { id: 'workbench.conversation', label: 'Conversation', scope: 'session' },
       { id: 'workbench.workspace-files', label: 'Files', scope: 'session' },
+      { id: 'workbench.browser', label: 'Conversation browser', scope: 'session' },
+      { id: 'workbench.guide', label: 'Conversation guide', scope: 'session' },
+      { id: 'workbench.browser.standalone', label: 'Web browser', scope: 'root' },
+      { id: 'workbench.help', label: 'Feature guide', scope: 'root' },
       { id: 'workbench.document-preview', label: 'File preview', scope: 'session' },
       { id: 'workbench.changes-review', label: 'Changes review', scope: 'session' },
       { id: 'workbench.plan', label: 'Plan', scope: 'session' },
@@ -20,6 +24,8 @@ describe('selectable Workbench editors', () => {
     expect(selectableWorkbenchEditors(editors).map(editor => editor.id)).toEqual([
       'workbench.conversation',
       'workbench.workspace-files',
+      'workbench.browser.standalone',
+      'workbench.help',
     ])
   })
 

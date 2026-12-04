@@ -32,9 +32,11 @@ export function registerWorkbenchOfficialAreaEditors(
     runtime: { background, collapsed, reacquire: 'on-visible' },
   })
   const declarations = {
+    standaloneBrowser: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.standaloneBrowser, 'root', '网页浏览器', 'none', 'pause', 'pause'),
+    help: { ...declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.help, 'root', '功能指南', 'none', 'keep', 'keep'), presentation: { sidebar: true } },
     start: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.start, 'root', '新建对话', 'workspace', 'dispose', 'keep'),
     conversation: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.conversation, 'session', '对话', 'session', 'keep', 'keep'),
-    trajectory: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.trajectory, 'session', 'Agent 轨迹', 'session', 'pause', 'pause'),
+    trajectory: { ...declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.trajectory, 'session', 'Agent 轨迹', 'session', 'pause', 'pause'), presentation: { sidebar: true } },
     files: { ...declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.files, 'root', '项目文件', 'none', 'pause', 'pause'), presentation: { floating: false } },
     terminal: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.terminal, 'session', '终端', 'session', 'pause', 'keep'),
     browser: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.browser, 'session', '浏览器', 'session', 'pause', 'keep'),
@@ -46,6 +48,10 @@ export function registerWorkbenchOfficialAreaEditors(
     subagentChat: declaration(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.subagentChat, 'session', '子 Agent 对话', 'session', 'pause', 'pause'),
   } as const
   const registrations: Array<() => void> = [
+    ...(['standaloneBrowser', 'help'] as const).map((key, index) => disposerOf(ctx.slots.inject('workbench.editor.root', () => ctx.slots.register({
+      name: 'workbench.editor.root', id: declarations[key].editorId, label: declarations[key].label, order: 50 + index,
+      inject: () => ({ workbenchEditor: { schemaVersion: 1, declaration: declarations[key] } }),
+    } as never, editors[key] as never)))),
     disposerOf(ctx.slots.inject('workbench.editor.root', () => ctx.slots.register({
       name: 'workbench.editor.root', id: WORKBENCH_OFFICIAL_AREA_EDITOR_IDS.start,
       label: '新建对话', order: 20,

@@ -27,7 +27,7 @@ export function WorkbenchEditorPicker({ editors, mode, onSelect, unavailable, pr
   const groups = new Map<string, { name: string; order: number; editors: WorkbenchEditorCatalogRow[] }>()
   for (const editor of editors) {
     const folder = editorMenuFolder(editor, preferences)
-    const name = folder.id === 'builtin' ? t('page.builtin') : folder.id === 'default:扩展' ? t('page.extensions') : folder.name
+    const name = folder.labelKey ? t(folder.labelKey) : folder.id === 'default:扩展' ? t('page.extensions') : folder.name
     const label = workbenchPageTitle(t, editor.id, editor.label)
     if (![label, editor.label, editor.id, name].some(value => value.toLocaleLowerCase().includes(search))) continue
     const group = groups.get(folder.id) ?? { name, order: folder.order, editors: [] }
@@ -53,7 +53,7 @@ export function WorkbenchEditorPicker({ editors, mode, onSelect, unavailable, pr
           {expanded ? <IconFolderOpenMedium size={16} /> : <IconFolderCloseMedium size={16} />}<span className={css.categoryName}>{group.name}</span><small>{group.editors.length}</small></button>
         {expanded ? <div className={css.entries}>{group.editors.map(editor => { const presentation = resolveWorkbenchEditorPresentation(editor); const name = workbenchPageTitle(t, editor.id, editor.label); return <button key={editor.scope + ':' + editor.id} type="button" role="menuitem" data-picker-control className={css.option}
           aria-label={t(mode === 'replace' ? 'page.replace' : 'page.addAsTab', { name })} disabled={!!unavailable?.(editor)} title={unavailable?.(editor)} onClick={() => onSelect(editor)}>
-          <span className={css.icon}><WorkbenchEditorIcon name={presentation.icon} iconSvg={presentation.iconSvg} /></span><span>{name}</span>
+          <span className={css.icon}><WorkbenchEditorIcon name={presentation.icon} iconSvg={presentation.iconSvg} nativeIcon={presentation.nativeIcon} /></span><span>{name}</span>
         </button> })}</div> : null}
       </div> })}
       {!groups.size ? <p className={css.noResults} role="status">{t(editors.length ? 'page.noMatches' : 'page.checkExtensions')}</p> : null}

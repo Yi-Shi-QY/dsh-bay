@@ -1,34 +1,26 @@
-// DSH 0.2.2-rc.3 upstream commit: ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c
+// DSH 0.2.3-alpha.3 upstream commit: 841f76d3c51966375ebed9b25512ebce4ac02079
 window.__ModuleLoader__.load({
   id: '@local/workbench-editor-example',
   factory(require) {
-    // The owner object is supplied by Workbench Core. It is the only source
-    // of Area, Workspace and Session identity for this editor instance.
+    // Bay supplies an owner for each Workbench or DSH sidebar occurrence.
     function createEditor(React) {
       const h = React.createElement
       function Editor(owner) {
         // For real asynchronous data loading, return owner.renderLoading?.({
         //   label: '示例内页', compact: false,
         // }) while pending. Keep errors and empty results as separate states.
-        // This example persists edits immediately. Editors with unsaved local
-        // drafts must return false (or ask to save/discard) from this guard.
-        React.useEffect(() => owner.registerCloseGuard?.(() => true), [owner.registerCloseGuard])
-        const binding = owner.sessionId === undefined
-          ? '等待绑定 Session'
-          : `Session ${owner.sessionId}`
+        const acknowledged = owner.state?.acknowledged === true
         return h('section', {
           style: { display: 'grid', gap: 8, padding: 16, minHeight: '100%', color: 'inherit' },
           'data-workbench-editor-example': true,
         },
         h('h2', { style: { margin: 0 } }, 'Workbench 内页示例'),
-        h('p', { style: { margin: 0, opacity: 0.75 } }, binding),
-        h('p', { style: { margin: 0, opacity: 0.75 } }, owner.workspaceId === undefined
-          ? '当前没有工作区绑定。'
-          : `Workspace ${owner.workspaceId}`),
+        h('p', { style: { margin: 0, opacity: 0.75 } }, '这个内页可以在工作台和 DSH 右侧栏独立使用。'),
         h('button', {
           type: 'button',
-          onClick: () => owner.setState({ schemaVersion: 1, acknowledged: true }),
-        }, '记录本机状态'))
+          'aria-pressed': acknowledged,
+          onClick: () => owner.setState({ schemaVersion: 1, acknowledged: !acknowledged }),
+        }, '标记已读'))
       }
       return Editor
     }
@@ -38,7 +30,7 @@ window.__ModuleLoader__.load({
       scope: 'root',
       label: '示例内页',
       requiredBinding: 'none',
-      presentation: { floating: true },
+      presentation: { floating: true, sidebar: true },
       binding: { requirement: 'none', unbound: 'available', sharing: 'none' },
       state: { schemaVersion: 1, maxBytes: 16 * 1024, restore: 'if-valid', share: 'portable' },
       runtime: { background: 'pause', collapsed: 'dispose', reacquire: 'on-visible' },
@@ -48,8 +40,8 @@ window.__ModuleLoader__.load({
       moduleId: 'workbench.editor-example',
       apiVersion: 1,
       editorIds: ['workbench.example'],
-      coreCompatibility: '>=0.1.1 <0.1.3',
-      dshGeneration: '0.2.2-rc.3',
+      coreCompatibility: '0.1.3-alpha.1',
+      dshGeneration: '0.2.3-alpha.3',
     }
 
     return {

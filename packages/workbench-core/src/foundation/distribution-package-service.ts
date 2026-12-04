@@ -87,7 +87,7 @@ export function createDistributionPackageService(options:{client:DistributionCli
       if(!access?.contractFingerprint||!['ready','not-allowed','confirmation-required'].includes(access.availability))throw new Error(`扩展内页尚未注册或兼容：${d.packageName}。请重启 DSH 后继续。`)
       consents[`${d.packageName}::${d.moduleId}`]={packageName:d.packageName,moduleId:d.moduleId,apiVersion:1,editorIds:d.editorScopes.map(e=>e.editorId),contractFingerprint:access.contractFingerprint,allowedAt:Date.now(),allowed:true}
     }
-    const restored=restoreLayoutPackage(row.layout,row.mode==='layout-only'?await catalog():editors,options.directory.completeRequest ? {} : bindings,row.mode!=='layout-only',true)
+    const restored=restoreLayoutPackage(row.layout,row.mode==='layout-only'?await catalog():editors,options.directory.supportsFullWorkbenchPackageImport ? {} : bindings,row.mode!=='layout-only',true)
     return options.client.complete(row.transactionId,restored.document,consents,restored.pendingPageIds,restored.context,restored.orchestration)
   }
   return {

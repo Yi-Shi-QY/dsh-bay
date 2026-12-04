@@ -2,7 +2,7 @@
 
 更新时间：2026-11-11（文档与引用复核；未改变接口版本）
 规范版本：1.1
-适用基线：Workbench Core `0.1.0-beta.1`、DSH `0.2.2-rc.2`（commit `ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c`）
+适用基线为 Workbench Core `0.1.3-alpha.1`、DSH `0.2.3-alpha.3`（commit `841f76d3c51966375ebed9b25512ebce4ac02079`）。
 状态：**Core 接口与自动化合同说明；正式桌面扩展生命周期验收仍未完成**
 
 本文是开发新的 Workbench 容器内页扩展时的主规范。可安装的主模板位于 `packages/workbench-core/presets/workbench-creator/skills/workbench-extension-development/templates/workbench-editor/`，Session 变体位于相邻的 `templates/workbench-editor-variants/session-client.js`。若模板与本文不一致，以对应目标 Core/DSH 版本的公开导出、类型、测试和锁定文件为准；不要复制本文以外版本的 Slot 参数或 API。
@@ -119,8 +119,8 @@ my-workbench-extension/
       "kind": "extension",
       "delivery": "direct-source",
       "version": "1.0.0",
-      "coreCompatibility": ">=0.1.0-beta.1 <0.1.1",
-      "dshGeneration": "0.2.2-rc.2",
+      "coreCompatibility": "0.1.3-alpha.1",
+      "dshGeneration": "0.2.3-alpha.3",
       "activation": "restart-only",
       "scope": "root",
       "editorIds": ["example.my-extension.main"],
@@ -149,6 +149,7 @@ const declaration = {
   scope: 'root',
   label: '示例扩展',
   requiredBinding: 'none',
+  presentation: { sidebar: true },
   binding: { requirement: 'none', unbound: 'available', sharing: 'none' },
   state: { schemaVersion: 1, maxBytes: 16384, restore: 'if-valid', share: 'portable' },
   runtime: { background: 'pause', collapsed: 'dispose', reacquire: 'on-visible' },
@@ -158,8 +159,8 @@ const extension = {
   moduleId: 'example.my-extension',
   apiVersion: 1,
   editorIds: ['example.my-extension.main'],
-  coreCompatibility: '>=0.1.0-beta.1 <0.1.1',
-  dshGeneration: '0.2.2-rc.2',
+  coreCompatibility: '0.1.3-alpha.1',
+  dshGeneration: '0.2.3-alpha.3',
 }
 
 return {
@@ -225,6 +226,7 @@ presentation: { iconSvg: { version: 1, paths: [
 | `scope` | 仅 `root` 或 `session`，必须与注册的 Slot 一致。 |
 | `label` | 非空用户可见名称，最长 256 字符。 |
 | `requiredBinding` | `none`、`workspace`、`session`；保留为兼容的简写字段。 |
+| `presentation.sidebar` | 设为 `true` 可由 Bay 为已授权的内页生成普通模式右侧栏注册。包清单与运行时声明使用相同值。 |
 | `binding` | 可选的完整绑定策略；若提供，`requirement` 必须与 `requiredBinding` 一致。新扩展建议始终提供。 |
 | `state.schemaVersion` | 正整数；扩展状态 JSON 的版本。 |
 | `state.maxBytes` | 1 到 262144 字节；写入、分享导入/导出及挂载现存本机状态时受 Core 限制。 |
@@ -236,6 +238,14 @@ presentation: { iconSvg: { version: 1, paths: [
 | `conversationResources` | 可选的对话资源路由声明，见第 11 节。 |
 
 Core 对 Slot metadata 做运行时校验。声明无效、ID 冲突、扩展内声明不完整或来源身份不唯一时，失败的扩展不会进入可用目录；其他扩展仍可继续发现。
+
+### 双向入口
+
+Bay 向 DSH 注册带命名空间的页签，复用已有编辑器正文及 `workbenchEditor.presentation.iconSvg`。独立内页用 `requiredBinding: 'none'`，会话内页用 `requiredBinding: 'session'` 和 owner 提供的 `sessionId`。使用 `owner.openNativeTab`、`owner.openConversationResource` 和 `owner.close` 将动作保留在发起位置。
+
+普通侧栏使用页签自己的视图状态。项目身份、工作台身份、Workspace ID 和关闭保护等 Workbench 能力可能缺失。硬依赖这些能力的页面留在工作台。资源型页面同时声明 `workbenchEditor.resourceOnly: true` 和可用的 `declaration.conversationResources` 地址模式，原版已有的资源匹配继续优先。
+
+同一个制品在隔离 Profile 里安装并授权一次，然后分别打开两个入口，检查正文、图标、主要动作、持续绑定和启停恢复。包预检 `requireSidebar: true` 核对制品里的侧栏声明。运行时核验仍以两个界面的实际操作为准。
 
 ## 7. 渲染 scope、绑定和未绑定行为
 
@@ -513,7 +523,7 @@ inject 返回的 workbenchEditor 同时提供 portability.exportState/importStat
 
 ## 22. 给专用 Agent 提供工具和 Skill（0.1.0-beta.1）
 
-专用 Agent 组装时勾选的工具和 Skill，只有扩展在 Host 端注册了执行器才会生效。只在客户端工具目录登记的条目，组装页会标为"不可用"，Host 拒绝注册使用它的修订。
+专用 Agent 组装时勾选的工具和 Skill，只有扩展在 Host 端注册了执行器才会生效。`workbenchAgentKit` 的 Host 清单是 Agent 组装与执行的权威来源；仅存在于客户端 Tool Gateway 的条目不会因此成为可执行能力。
 
 在扩展的 Host 插件里，通过 Cordis 服务 `workbenchAgentKit` 注册：
 
@@ -525,21 +535,32 @@ export function apply(ctx) {
   ctx.effect(() => kit.register({
     moduleId: 'workbench.quote',
     tools: [{
-      id: 'workbench.quote.lookup',        // 必须以 moduleId 加点开头，并与客户端工具目录 id 相同
+      id: 'workbench.quote.lookup',        // 必须以 moduleId 加点开头
+      version: '1.0.0',                   // 能力行为、参数或权限语义变化时递增
+      name: '查询报价',                     // 可选；未提供时显示 id 的末段
       description: '按客户读取报价单',
       input: { type: 'object', properties: { customer: { type: 'string' } }, required: ['customer'] },
       effect: 'read',                      // read | write | external
-      async execute(args, call) { /* call.workbenchId、call.guest、call.signal */ return { rows: [] } },
+      async execute(args, call) { /* call.workbenchId、call.sessionId、call.signal */ return { rows: [] } },
     }],
-    skills: [{ id: 'workbench.quote.flow', description: '报价流程', content: '# 报价流程\n…' }],
+    skills: [{ id: 'workbench.quote.flow', version: '1.0.0', name: '报价流程', description: '报价流程', content: '# 报价流程\n…' }],
   }))
 }
 ```
 
 规则：
 
-- 注册的工具和 Skill 默认对任何 Agent 都不可见。Core 只把某个专用 Agent 修订勾选的条目挂进该 Agent 自己的作用域，Agent 结束或切换模式时撤下。
+- 注册的工具和 Skill 默认对任何 Agent 都不可见。Core 只把某个专用 Agent 修订明确审核的条目挂进该 Agent 自己的作用域；授权按工作台、修订、能力 ID、类别和版本记录，Agent 结束或切换模式时撤下。
 - 工具在模型侧的名字是 id 中非 `[A-Za-z0-9_-]` 的字符换成 `_`；Skill 名字是 id 转成小写短横线形式。
 - 执行器必须按 `call.workbenchId` 限定数据范围，并遵守 `call.signal`。
-- 访客调用时 `call.guest` 为真。`guestAccess: read-only` 的 Agent 只能调用 `effect: 'read'` 的工具；`none` 一律拒绝。原生的协作者审批仍然生效。
+- LAN 访客不能调用 AgentKit 工具或 Skill；仅桌面所有者和当前浏览器所有者会话可用。原生的协作者审批仍然生效。
+- 工具/Skill 版本发生变化时旧审核不继承，Host 立即停止挂载旧授权；所有者必须重新审核当前版本。完整包和模板只携带 Agent 定义，不携带可执行能力授权。
 - Skill 只在 Agent 启用了"Skill"积木时挂载。
+
+### CLI 与工作台 MCP
+
+扩展可以用 `cliTools` 注册进程型工具。每个条目沿用 `id`、`version`、`description`、`input` 和 `effect`，并由 Host 插件提供本机原生可执行文件的绝对路径 `command`、固定参数 `args` 和绝对工作目录 `cwd`。需要时可用 `timeoutMs` 覆盖 30 秒的默认超时，上限 120 秒。Windows 使用原生可执行文件，例如用 `node.exe` 搭配固定的脚本路径。
+
+CLI 从 stdin 读取一条 JSON，格式为 `{ input, context: { workbenchId, agentId, revision, sessionId } }`。成功时向 stdout 写一个 JSON 值并退出。输入和输出各限 1 MiB。Host 直接启动程序，模型参数经 stdin 传入。配套 Skill 通过 `skills` 注册，写明调用条件、参数及结果含义。
+
+专用 Agent 通过以工作台命名的进程内 MCP 服务调用已批准的能力。工具可通过 MCP 工具目录发现，Skill 以版本化 Markdown 资源呈现，同时沿用 DSH 原生 Skill 入口。手动组装与 Bay Agent 草案都走同一套审核和会话绑定。

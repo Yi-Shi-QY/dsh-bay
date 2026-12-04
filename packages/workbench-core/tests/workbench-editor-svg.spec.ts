@@ -32,8 +32,11 @@ describe('Safe per-editor SVG identity', () => {
     expect(a.iconSvg).not.toEqual(b.iconSvg)
     expect(normalizeWorkbenchEditorSvgIcon(fallbackWorkbenchEditorSvgIcon('private.a'))).toBeDefined()
   })
-  it('covers every built-in editor with a dedicated semantic glyph', () => {
-    const names = Object.values(WORKBENCH_OFFICIAL_AREA_EDITOR_IDS).map(id => editorPresentationFor(id, 'session').icon)
+  it('uses semantic glyphs and shares them only between legacy and standalone variants', () => {
+    const { standaloneBrowser, help, browser, guide, ...otherEditors } = WORKBENCH_OFFICIAL_AREA_EDITOR_IDS
+    expect(editorPresentationFor(standaloneBrowser, 'root').icon).toBe(editorPresentationFor(browser, 'session').icon)
+    expect(editorPresentationFor(help, 'root').icon).toBe(editorPresentationFor(guide, 'session').icon)
+    const names = [browser, guide, ...Object.values(otherEditors)].map(id => editorPresentationFor(id, 'session').icon)
     expect(names).not.toContain('extension')
     expect(new Set(names).size).toBe(names.length)
   })

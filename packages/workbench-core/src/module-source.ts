@@ -175,11 +175,14 @@ export function workbenchVersionSatisfies(version: string, range: string): boole
   })
 }
 
-/** Exact declarations from an 18.0 extension remain valid across compatible 18.x candidates. */
+/** Keep exact declarations valid across revisions of the same Core candidate line. */
 export function workbenchCoreCompatibilitySatisfies(version: string, range: string): boolean {
   if (workbenchVersionSatisfies(version, range)) return true
-  const current = /^0\.2\.2-alpha\.(\d+)\.(\d+)$/u.exec(version)
-  const required = /^0\.2\.2-alpha\.(\d+)\.(\d+)$/u.exec(range)
+  // The public Alpha supersedes the internal candidates for DSH 0.2.3-alpha.3.
+  if (version === '0.1.3-alpha.1' && (range === '0.1.3-dsh-alpha.3.1' || range === '0.1.3-dsh-alpha.3.2')) return true
+  const candidate = /^(0\.2\.2-alpha\.\d+|0\.1\.3-dsh-alpha\.\d+)\.(\d+)$/u
+  const current = candidate.exec(version)
+  const required = candidate.exec(range)
   return current !== null && required !== null && current[1] === required[1]
     && Number(current[2]) >= Number(required[2])
 }

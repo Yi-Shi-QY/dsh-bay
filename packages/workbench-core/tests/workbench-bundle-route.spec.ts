@@ -8,7 +8,7 @@ import { HostWorkbenchDirectory } from '../src/host-workbench-directory.ts'
 import { installWorkbenchBundleRoute, verifyWorkbenchBundleForCreator } from '../src/host-workbench-bundle-route.ts'
 import { createRc3WorkbenchSessionCheckpointRestorer } from '../src/host-workbench-session-checkpoint.ts'
 import { readWorkbenchBundle } from '../src/workbench-bundle.ts'
-import { encodeDeterministicZip } from '../src/foundation/workbench-sharing.ts'
+import { decodeDeterministicZip, encodeDeterministicZip } from '../src/foundation/workbench-sharing.ts'
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -37,7 +37,7 @@ function routeWith(directory: HostWorkbenchDirectory, options: Record<string, un
 }
 
 describe('dshbay bundle Host routes', () => {
-  it('exports template and complete payloads and imports a new inert workbench', async () => {
+  it('round-trips same-generation templates and complete packages and rejects older bundles before writing', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dshbay-route-')); roots.push(root)
     const workspaces = { async create(folder: string) { return { id: folder } } }
     const sourceDirectory = new HostWorkbenchDirectory(join(root, 'source-profile'), workspaces as never)
@@ -57,7 +57,8 @@ describe('dshbay bundle Host routes', () => {
       const exportHandler = sourceRoute.handlers.get('/api/workbench/bundle/v1/export')!
       const templateResponse = await exportHandler(new Request('http://localhost', { method: 'POST', body: JSON.stringify({ workbenchId: 'source', kind: 'template' }) }))
       expect(templateResponse.ok).toBe(true)
-      const template = await readWorkbenchBundle(new Uint8Array(await templateResponse.arrayBuffer()))
+      const templateBytes = new Uint8Array(await templateResponse.arrayBuffer())
+      const template = await readWorkbenchBundle(templateBytes)
       expect(template.manifest.entries.some(entry => entry.kind === 'project-file')).toBe(false)
       expect(template.manifest.entries.some(entry => entry.kind === 'attachment')).toBe(false)
       expect(template.manifest.entries.some(entry => entry.path === 'memory/decision.json')).toBe(true)
@@ -73,7 +74,26 @@ describe('dshbay bundle Host routes', () => {
       const recipientRoute = route(recipient)
       try {
         const importHandler = recipientRoute.handlers.get('/api/workbench/bundle/v1/import')!
-        const importedResponse = await importHandler(new Request('http://localhost/api/workbench/bundle/v1/import?parentPath=' + encodeURIComponent(root) + '&folderName=recipient', { method: 'POST', body: completeBytes }))
+        const importBundle = (folderName: string, body: Uint8Array<ArrayBuffer>) => {
+          const endpoint = new URL('http://localhost/api/workbench/bundle/v1/import')
+          endpoint.search = new URLSearchParams({ parentPath: root, folderName }).toString()
+          return importHandler(new Request(endpoint, { method: 'POST', body }))
+        }
+        const oldBytes = encodeDeterministicZip(decodeDeterministicZip(templateBytes).map(entry => entry.path === 'manifest.json'
+          ? { ...entry, content: new TextEncoder().encode(JSON.stringify({ ...template.manifest, dshVersion: '0.2.2-rc.3' })) }
+          : entry))
+        const oldResponse = await importBundle('old-recipient', new Uint8Array(oldBytes))
+        expect(oldResponse.ok).toBe(false)
+        expect(await oldResponse.json()).toMatchObject({ error: expect.stringContaining('0.2.2-rc.3') })
+        await expect(stat(join(root, 'old-recipient'))).rejects.toMatchObject({ code: 'ENOENT' })
+        expect(Object.keys(recipient.getSnapshot().value.workbenches)).toEqual([])
+
+        const importedTemplate = await importBundle('template-recipient', templateBytes)
+        expect(importedTemplate.ok, await importedTemplate.clone().text()).toBe(true)
+        await expect(stat(join(root, 'template-recipient', 'project.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+        expect(await readFile(join(root, 'template-recipient', '.dshbay', 'memory', 'decision.json'), 'utf8')).toContain('decision')
+
+        const importedResponse = await importBundle('recipient', completeBytes)
         expect(importedResponse.ok, await importedResponse.clone().text()).toBe(true)
         const imported = await importedResponse.json() as { switched: boolean; workbenchId: string }
         expect(imported.switched).toBe(false)

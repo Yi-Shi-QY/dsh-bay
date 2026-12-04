@@ -31,28 +31,12 @@ describe('Host browser Workbench window controller', () => {
   })
 
   it('authenticates the dedicated document, preserves DSH index injections, and returns only the Workbench document marker', async () => {
-    const authorizeIndex = vi.fn((request: { method: string; url: string; headers: { cookie?: string } }, response: {
-      writeHead(status: number, headers?: Record<string, string>): unknown
-      end(body?: string): unknown
-    }) => {
-      const requestUrl = new URL(request.url, 'http://dsh.invalid')
-      if (requestUrl.searchParams.has('token') && request.method === 'GET') {
-        response.writeHead(303, { location: './', 'set-cookie': 'dsh-session=verified; HttpOnly' })
-        response.end()
-        return false
-      }
-      if (request.headers.cookie === 'dsh-session=verified') return true
-      response.writeHead(401, { 'cache-control': 'no-store' })
-      response.end('Unauthorized')
-      return false
-    })
     const renderIndex = vi.fn((html: string) => html.replace('</head>', '<script data-dsh-startup-injection></script></head>'))
     const handler = createWorkbenchDocumentHandler(
-      { authorizeIndex } as never,
       { renderIndex } as never,
       async () => '<!doctype html><html><head><title>DeepSeek Harness</title></head><body><div id="root"></div></body></html>',
     )
-    const invoke = async (url: string, options: { method?: string; cookie?: string; tokenRequest?: boolean } = {}) => {
+    const invoke = async (url: string, options: { method?: string; cookie?: string; guest?: boolean } = {}) => {
       let status = 0
       let headers: Record<string, string> = {}
       let body = ''
@@ -63,20 +47,9 @@ describe('Host browser Workbench window controller', () => {
       } as never, {
         writeHead(code: number, values?: Record<string, string>) { status = code; headers = values ?? {}; return this },
         end(value?: string) { body = value ?? ''; return this },
-      } as never)
+      } as never, options.cookie === undefined ? undefined : { principal: { kind: options.guest ? 'guest' : 'owner' }, signal: new AbortController().signal } as never)
       return { status, headers, body }
     }
-
-    const invalid = await invoke(`/workbench?token=launch&workbench=${'A'.repeat(43)}&extra=1`)
-    expect(invalid.status).toBe(400)
-    expect(authorizeIndex).not.toHaveBeenCalled()
-
-    const exchange = await invoke(`/workbench?token=launch&workbench=${'A'.repeat(43)}`)
-    expect(exchange.status).toBe(200)
-    expect(exchange.headers['set-cookie']).toContain('dsh-session=verified')
-    expect(exchange.body).toContain('history.replaceState')
-    expect(exchange.body).toMatch(/<head(?:\s[^>]*)?><script>history\.replaceState\(/i)
-    expect(exchange.body).not.toContain('<head<script>')
 
     const document = await invoke(`/workbench?workbench=${'A'.repeat(43)}`, { cookie: 'dsh-session=verified' })
     expect(document.status).toBe(200)
@@ -84,11 +57,11 @@ describe('Host browser Workbench window controller', () => {
     expect(document.body).toContain('<html data-workbench-document="v1">')
     expect(document.body).toContain('<title>Workbench</title>')
     expect(document.body).toContain('data-dsh-startup-injection')
-    expect(renderIndex).toHaveBeenCalledTimes(2)
+    expect(renderIndex).toHaveBeenCalledOnce()
 
     const unauthorized = await invoke(`/workbench?workbench=${'A'.repeat(43)}`)
     expect(unauthorized.status).toBe(401)
-    expect(unauthorized.body).toBe('Unauthorized')
+    expect((await invoke('/workbench', { cookie: 'guest', guest: true })).status).toBe(403)
     const unsupportedMethod = await invoke('/workbench', { method: 'POST' })
     expect(unsupportedMethod.status).toBe(405)
   })
@@ -250,6 +223,9 @@ describe('Host browser Workbench window controller', () => {
     }
     const fixture = await fileAccessFixture(); cleanup.push(fixture.dispose)
     const context = {
+      emit: (_server: unknown, event: string, baseUrl: string, entries: { url: string }[]) => {
+        if (event === 'webserver/entry-url') entries.push({ url: new URL('/?token=test-token', baseUrl).href })
+      },
       get: (name: string) => name === 'connection' ? connection
         : name === 'webServer' ? { getOrigin: () => 'http://127.0.0.1:4200' }
           : name === 'workbenchNativeAccess' ? {} : name === 'workbenchAccessHost' ? fixture.access
@@ -282,6 +258,9 @@ describe('Host browser Workbench window controller', () => {
     }
     const fixture = await fileAccessFixture(); cleanup.push(fixture.dispose)
     const context = {
+      emit: (_server: unknown, event: string, baseUrl: string, entries: { url: string }[]) => {
+        if (event === 'webserver/entry-url') entries.push({ url: new URL('/?token=test-token', baseUrl).href })
+      },
       get: (name: string) => name === 'connection' ? connection
         : name === 'webServer' ? {
           getOrigin: () => 'http://127.0.0.1:4200',

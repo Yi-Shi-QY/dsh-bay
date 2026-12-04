@@ -33,9 +33,9 @@ export function WorkbenchHomeCenter(props: WorkbenchHomeCenterProps) {
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => { if (root.current) root.current.scrollTop = 0 }, [destination])
   const memory = useRef<SettingsViewMemory>({ section: 'workbenches', searches: {}, filters: { workbenches: 'all' }, scroll: {} }).current
-  const form = useRef<PendingSettingsForm>()
+  const form = useRef<PendingSettingsForm>(undefined)
   const [pending, setPending] = useState<{ resolve(ok: boolean): void }>()
-  const pendingRef = useRef<{ resolve(ok: boolean): void }>()
+  const pendingRef = useRef<{ resolve(ok: boolean): void }>(undefined)
   const onDirty = useCallback((next: PendingSettingsForm | undefined) => { form.current = next }, [])
   const beforeLeave = useCallback((): Promise<boolean> => {
     if (!form.current) return Promise.resolve(true)

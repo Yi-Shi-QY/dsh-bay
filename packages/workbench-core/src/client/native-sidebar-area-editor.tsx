@@ -7,6 +7,8 @@ import type { SidebarRightTabClaim, SidebarRightTabInfo } from '@deepseek-ai/dsh
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { WorkbenchEditorOwnerProps } from './editor-slots.ts'
 import { createWorkbenchNativeAreaSlotRenderer } from './native-area-slot-renderer.tsx'
+import { registerWorkbenchWebPreviewOwner } from './sidebar-origin-bridge.ts'
+import { workbenchInspectorChatRoot } from './sidebar-experimental-actions.tsx'
 import { retainWorkbenchArea } from './native-area-reference.ts'
 import { getWorkbenchClientSessions } from './session-service.ts'
 import {
@@ -43,7 +45,7 @@ interface NativeOccurrenceRecord {
 const nativeOccurrences = new Map<string, NativeOccurrenceRecord>()
 let pendingHostDispose: ReturnType<typeof globalThis.setTimeout> | undefined
 
-function occurrenceKey(input: { readonly areaId: string; readonly instanceId: string; readonly kind: string; readonly sessionId: string; readonly claim: string }): string {
+function occurrenceKey(input: { readonly areaId: string; readonly instanceId: string; readonly kind: string; readonly sessionId?: string | undefined; readonly claim: string }): string {
   return `${input.areaId}:${input.instanceId}:${input.kind}:${input.sessionId}:${input.claim}`
 }
 
@@ -55,13 +57,14 @@ function retainNativeOccurrence(input: {
   readonly areaId: string
   readonly instanceId: string
   readonly kind: string
-  readonly sessionId: string
+  readonly sessionId?: string | undefined
   readonly claim: string
   readonly contentId: string
   readonly title: string
   readonly params?: unknown
   readonly visible: boolean
   readonly focused: boolean
+  readonly floating: boolean
   readonly refreshShortcut?: ShortcutCatalogEntry | undefined
   readonly onOpenResource?: ((address: string, options?: Record<string, unknown>) => void) | undefined
   readonly onOpenTab?: ((kind: string, options?: Record<string, unknown>) => void) | undefined
@@ -96,6 +99,7 @@ function retainNativeOccurrence(input: {
         params: input.params,
         visible: input.visible,
         focused: input.focused,
+        floating: input.floating,
         ...(input.refreshShortcut === undefined ? {} : { refreshShortcut: input.refreshShortcut }),
         onOpenResource: input.onOpenResource,
         onOpenTab: input.onOpenTab,
@@ -227,11 +231,15 @@ function refreshShortcutOf(ctx: Context): ShortcutCatalogEntry | undefined {
 }
 
 export interface NativeSidebarAreaEditorProps {
+  readonly standalone?: boolean
+  readonly requiresResource?: boolean
+  readonly acceptsResource?: (address: string) => boolean
   readonly owner: WorkbenchEditorOwnerProps
   readonly ctx: Context
   readonly entryKey: string
   readonly kind: string
   readonly title?: string | undefined
+  readonly titleForAddress?: (address: string) => string
   readonly contentId?: string
   readonly fallback?: ReactNode
   readonly children?: ReactNode
@@ -249,20 +257,22 @@ export interface NativeSidebarAreaEditorProps {
  * and close actions remain owned by the Workbench Area.
  */
 export function NativeSidebarAreaEditor({
-  owner, ctx, entryKey, kind, title: suppliedTitle, contentId = `workbench://${kind}/${owner.instanceId}`,
+  owner, ctx, entryKey, kind, standalone = false, requiresResource, acceptsResource, title: suppliedTitle, titleForAddress, contentId = `workbench://${kind}/${owner.instanceId}`,
   fallback = null, children, onOpenResource, onOpenTab, onClose,
 }: NativeSidebarAreaEditorProps): ReactNode {
   const { t } = useWorkbenchLocale()
   const sessions = getWorkbenchClientSessions(ctx)
   const nativeInstanceId = owner.runtimeIdentity ?? owner.instanceId
   const nativeDefinition = workbenchNativeSidebarForKind(kind)
-  const title = suppliedTitle ?? (nativeDefinition?.editorId ? workbenchPageTitle(t, nativeDefinition.editorId, nativeDefinition.label) : nativeDefinition?.label ?? kind)
-  const resourceOnly = nativeDefinition?.resourceOnly === true
-  const sessionId = owner.sessionId
+  const defaultTitle = suppliedTitle ?? (nativeDefinition?.editorId ? workbenchPageTitle(t, nativeDefinition.editorId, nativeDefinition.label) : nativeDefinition?.label ?? kind)
+  const resourceOnly = requiresResource ?? nativeDefinition?.resourceOnly === true
+  const sessionId = standalone ? undefined : owner.sessionId
   const areaId = owner.runtimeIdentity ?? owner.areaId
   const claim = owner.runtimeIdentity ? `${owner.runtimeIdentity}:${owner.bindingGeneration ?? 0}` : owner.areaClaim
   const areaVisible = owner.lifecycle?.visibility === undefined || owner.lifecycle.visibility === 'visible'
   const areaFocused = owner.lifecycle?.focused === true
+  const ownerRef = useRef(owner)
+  ownerRef.current = owner
   const callbacks = useRef<{
     onOpenResource?: ((address: string, options?: Record<string, unknown>) => void) | undefined
     onOpenTab?: ((kind: string, options?: Record<string, unknown>) => boolean | void) | undefined
@@ -277,25 +287,31 @@ export function NativeSidebarAreaEditor({
     onClose: onClose ?? owner.close,
   }
   const nativeState = owner.state !== null && typeof owner.state === 'object' && !Array.isArray(owner.state)
-    ? owner.state as { readonly nativeContentId?: unknown; readonly nativeParams?: unknown }
+    ? owner.state as { readonly nativeContentId?: unknown; readonly nativeParams?: unknown; readonly nativeNavigationId?: unknown }
     : undefined
+  const navigationId = typeof nativeState?.nativeNavigationId === 'string' ? nativeState.nativeNavigationId : undefined
   const nativeContentId = typeof nativeState?.nativeContentId === 'string' && nativeState.nativeContentId.length > 0
     ? nativeState.nativeContentId
     : resourceOnly ? undefined : contentId
+  let title = defaultTitle
+  if (titleForAddress !== undefined && nativeContentId?.startsWith('dsh-resource://')) {
+    try { title = titleForAddress(nativeContentId)?.trim() || defaultTitle } catch { title = defaultTitle }
+  }
   // An imported/restored Area must not rely on DSH's separate Sidebar tab-id
   // history. Its durable resource address already names the exact task.
   const nativeParams = useMemo(() => kind === 'schedule-task'
     ? workbenchScheduleTaskParams(nativeContentId) ?? nativeState?.nativeParams
     : nativeState?.nativeParams, [kind, nativeContentId, nativeState?.nativeParams])
-  const resourceReady = resourceOnly === false
-    || (nativeContentId !== undefined
-      && workbenchNativeSidebarForResourceAddress(nativeContentId)?.kind === kind)
+  const resourceReady = nativeContentId?.startsWith('dsh-resource://') && acceptsResource !== undefined
+    ? acceptsResource(nativeContentId)
+    : !resourceOnly || (nativeContentId !== undefined && workbenchNativeSidebarForResourceAddress(nativeContentId)?.kind === kind)
   const openNativeTab = useCallback((nextKind: string, placement?: Record<string, unknown>): boolean | void => {
     const replaceTab = placement?.replaceTab
     const replacesCurrent = replaceTab === nativeInstanceId
       || (kind === 'terminal' && nativeContentId !== undefined
         && replaceTab === workbenchTerminalControllerTabId(nativeInstanceId, nativeContentId))
     return callbacks.current.onOpenTab?.(nextKind, {
+      floating: ownerRef.current.presentation === 'floating',
       ...(placement ?? {}),
       ...(replacesCurrent ? { replaceTab: true } : {}),
       ...(typeof replaceTab === 'string' && !replacesCurrent ? { replaceTab: undefined } : {}),
@@ -318,7 +334,7 @@ export function NativeSidebarAreaEditor({
     readonly entryKey: string
     readonly info: SidebarRightTabInfo
   }>()
-  const previewLifetime = useRef<AbortController>()
+  const previewLifetime = useRef<AbortController>(undefined)
   const closePreview = useCallback(() => {
     previewLifetime.current?.abort()
     previewLifetime.current = undefined
@@ -333,6 +349,8 @@ export function NativeSidebarAreaEditor({
       callbacks.current.onOpenResource(address, options)
       return
     }
+    const routed = ownerRef.current.openConversationResource?.(address, { floating: ownerRef.current.presentation === 'floating', ...options })
+    if (routed === 'handled' || routed === 'rejected') return
     const openTab = openNativeTab
     if (callbacks.current.onOpenTab !== undefined) {
       const resourceDefinition = workbenchNativeSidebarForResourceAddress(address)
@@ -382,6 +400,7 @@ export function NativeSidebarAreaEditor({
             signal,
             navigation: { address, params: undefined, revision: 0 },
             actions: {
+              bindCommands: () => () => {},
               close: closePreview,
               openResource: (next: string, placement?: Record<string, unknown>) => openResourcePreview(next, placement),
               openTab: (nextKind: string, placement: unknown) => openNativeTab(nextKind, placement as Record<string, unknown> | undefined),
@@ -394,9 +413,9 @@ export function NativeSidebarAreaEditor({
       // throw out of the Area render tree. The native body keeps its own error
       // surface, just as it does in DSH's official Sidebar.
     }
-  }, [areaId, closePreview, ctx, openNativeTab, nativeInstanceId, sessionId])
+  }, [areaId, closePreview, ctx, openNativeTab, nativeInstanceId, owner.runtimeIdentity, owner.declaration, sessionId])
   const occurrenceLease = useMemo(() => {
-    if (!resourceReady || nativeContentId === undefined || sessionId === undefined || areaId === undefined || claim === undefined) return undefined
+    if (!resourceReady || nativeContentId === undefined || (!standalone && sessionId === undefined) || areaId === undefined || claim === undefined) return undefined
     return retainNativeOccurrence({
       sessionId: sessionId as SessionId,
       areaId,
@@ -408,6 +427,7 @@ export function NativeSidebarAreaEditor({
       params: nativeParams,
       visible: areaVisible,
       focused: areaFocused,
+      floating: owner.presentation === 'floating',
       ...(refreshShortcutOf(ctx) === undefined ? {} : { refreshShortcut: refreshShortcutOf(ctx) }),
       onOpenResource: openResourcePreview,
       onOpenTab: openNativeTab,
@@ -416,12 +436,23 @@ export function NativeSidebarAreaEditor({
   // The occurrence identity follows the tab instance and exact Area binding.
   // Updating callbacks is intentionally handled through the ref above so a
   // render does not tear down a native Browser/Terminal controller.
-  }, [areaId, claim, ctx, kind, nativeContentId, nativeParams, openNativeTab, openResourcePreview, nativeInstanceId, resourceReady, sessionId])
+  }, [areaId, claim, ctx, kind, nativeContentId, nativeParams, openNativeTab, openResourcePreview, nativeInstanceId, resourceReady, sessionId, standalone])
   const occurrence = occurrenceLease?.occurrence
+  const bodyRoot = useRef<HTMLDivElement>(null)
 
   // The lease only follows the mounted React view.  The occurrence itself is
   // released by closeWorkbenchNative when the Workbench tab record is removed.
   useEffect(() => () => occurrenceLease?.release(), [occurrenceLease])
+  useEffect(() => {
+    if (acceptsResource === undefined || occurrence === undefined) return
+    return () => {
+      for (const [key, record] of nativeOccurrences) {
+        if (record.occurrence !== occurrence) continue
+        nativeOccurrences.delete(key)
+        occurrence.dispose()
+      }
+    }
+  }, [occurrence, acceptsResource !== undefined])
 
   // Update the callbacks held by a persisted occurrence after the view is
   // remounted or the owning Area receives a new placement callback.
@@ -473,16 +504,17 @@ export function NativeSidebarAreaEditor({
 
   useEffect(() => {
     if (nativeContentId === undefined) {
-      occurrence?.update({ title, params: nativeParams })
+      occurrence?.update({ title, params: nativeParams, navigationId })
       return
     }
-    occurrence?.update({ contentId: nativeContentId, title, params: nativeParams })
-  }, [nativeContentId, nativeParams, occurrence, title])
+    occurrence?.update({ contentId: nativeContentId, title, params: nativeParams, navigationId })
+  }, [nativeContentId, nativeParams, navigationId, occurrence, title])
 
   useEffect(() => {
     occurrence?.setVisible(areaVisible)
     occurrence?.setFocused(areaFocused)
-  }, [areaFocused, areaVisible, occurrence])
+    occurrence?.setFloating(owner.presentation === 'floating')
+  }, [areaFocused, areaVisible, occurrence, owner.presentation])
 
   // DSH's native tab-info factory projects the effective keyboard binding from
   // the live shortcut catalog. Keep the Area-local occurrence on that same
@@ -502,10 +534,10 @@ export function NativeSidebarAreaEditor({
   }, [areaFocused, areaVisible, previewOccurrence])
 
   useEffect(() => {
-    if (!resourceReady || sessionId === undefined || areaId === undefined || claim === undefined || occurrence === undefined) return
+    if (!resourceReady || (!standalone && sessionId === undefined) || areaId === undefined || claim === undefined || occurrence === undefined) return
     let live = true
     let renderer: ReturnType<typeof createWorkbenchNativeAreaSlotRenderer> | undefined
-    let lease: ReturnType<typeof retainWorkbenchArea>
+    let lease: ReturnType<typeof retainWorkbenchArea> | undefined
     try {
       // Check the DSH registration before retaining an Area reference. When a
       // host does not ship this native body, the explicit Workbench fallback
@@ -515,17 +547,39 @@ export function NativeSidebarAreaEditor({
         setAvailable(false)
         return
       }
-      lease = retainWorkbenchArea(sessions, { sessionId: sessionId as SessionId, areaId, claim })
+      if (sessionId !== undefined) lease = retainWorkbenchArea(sessions, {
+        sessionId: sessionId as SessionId,
+        areaId,
+        claim,
+        ...(kind === 'subagent-chat' ? { facets: { conversation: true } } : {}),
+      })
     } catch {
       setAvailable(false)
       return
     }
-    void lease.ready.then(reference => {
+    void (lease?.ready ?? Promise.resolve(undefined)).then(reference => {
       if (!live) return
       renderer = createWorkbenchNativeAreaSlotRenderer(ctx, sessionId, {}, {
-        sessionReference: reference,
+        ...(reference === undefined ? {} : { sessionReference: reference }),
+        standaloneSidebar: standalone,
         areaOccurrence: occurrence,
+        onOpenSidebarTab: openNativeTab,
+        onOpenResource: (address, placement) => {
+          openResourcePreview(address, placement)
+          return 'handled'
+        },
+        chatRoot: () => workbenchInspectorChatRoot(bodyRoot.current, ownerRef.current.workbenchId, sessionId, ownerRef.current.state),
+        ...(kind !== 'sidechat' ? {} : { sidechatOrigin: () => {
+          const source = ownerRef.current
+          return {
+            allowed: source.canOpenSidebarTab?.('sidechat') === true,
+            isCurrent: () => !occurrence.signal.aborted && ownerRef.current.areaId === source.areaId
+              && ownerRef.current.bindingGeneration === source.bindingGeneration && ownerRef.current.canOpenSidebarTab?.('sidechat') === true,
+            open: (address: string) => source.openConversationResource?.(address, { floating: false }),
+          }
+        } }),
         scopeKey: `${areaId}:${nativeInstanceId}:${entryKey}`,
+        enableCompactionPreview: kind === 'subagent-chat',
       })
       setAvailable(renderer.hasEntry('sidebar.right.pane.tab', entryKey))
       setNative(renderer)
@@ -536,9 +590,9 @@ export function NativeSidebarAreaEditor({
       live = false
       renderer?.dispose()
       setNative(undefined)
-      lease.release()
+      lease?.release()
     }
-  }, [areaId, claim, ctx, entryKey, occurrence, nativeInstanceId, registrationRevision, resourceReady, sessionId])
+  }, [areaId, claim, ctx, entryKey, kind, occurrence, nativeInstanceId, registrationRevision, resourceReady, sessionId, standalone])
   useEffect(() => {
     if (!resourceReady || available !== true || kind !== 'terminal' || nativeContentId === undefined) return
     const releaseClose = registerWorkbenchNativeClose(nativeInstanceId, closeNativeTerminal)
@@ -559,16 +613,31 @@ export function NativeSidebarAreaEditor({
     return registerWorkbenchNativeTabTitle(nativeInstanceId, () => native.render('sidebar.right.pane.tab.title', {}, {
       entryKey,
       hookContext: occurrence,
-      fallback: null,
+      fallback: titleForAddress === undefined ? null : title,
     }))
-  }, [available, entryKey, native, occurrence, nativeInstanceId, resourceReady])
+  }, [available, entryKey, native, occurrence, nativeInstanceId, resourceReady, title, titleForAddress])
   // The occurrence is intentionally not aborted when this editor body unmounts:
   // switching Workbench tabs is a view change, not a tab close.  Its signal is
   // disposed by closeWorkbenchNative when the layout record is actually gone.
   useEffect(() => () => previewOccurrence?.dispose(), [previewOccurrence])
   useEffect(() => () => closePreview(), [closePreview])
+  useEffect(() => {
+    if (acceptsResource === undefined || occurrence === undefined || nativeContentId === undefined || !nativeContentId.startsWith('dsh-resource://') || available !== true) return
+    const pin = new AbortController()
+    ctx.resources.pin(nativeContentId, pin.signal)
+    return () => pin.abort()
+  }, [available, ctx, nativeContentId, occurrence, acceptsResource !== undefined])
 
-  if (sessionId === undefined || areaId === undefined || claim === undefined) {
+  useEffect(() => {
+    const element = bodyRoot.current
+    if (entryKey !== 'dsh-web-preview' || element === null || occurrence === undefined || ctx.sidebarRight === undefined) return
+    return registerWorkbenchWebPreviewOwner(element, {
+      sidebar: ctx.sidebarRight,
+      open: (address, options) => occurrence.read().tab.actions.openResource(address, options as never),
+    })
+  }, [available, ctx, entryKey, native, occurrence])
+
+  if ((!standalone && sessionId === undefined) || areaId === undefined || claim === undefined) {
     return <section data-workbench-official-area-state="missing-session" style={{ padding: 20 }}>
       <strong>{t('editor.thisPageRequiresASourceConversation')}</strong>
       <p>{t('editor.chooseASourceConversationForThisPage')}</p>
@@ -584,7 +653,7 @@ export function NativeSidebarAreaEditor({
     return <section data-workbench-official-area-state="native-loading" style={{ display: 'flex', flex: 1, minHeight: 0, height: '100%' }}><WorkbenchPageLoading label={title} /></section>
   }
   return <section data-workbench-native-area={kind} data-workbench-native-entry={entryKey} style={{ display: 'flex', minWidth: 0, minHeight: 0, height: '100%', flexDirection: 'column' }}>
-    <div style={{ display: 'flex', minWidth: 0, minHeight: 0, flex: 1, flexDirection: 'column' }}>
+    <div ref={bodyRoot} style={{ display: 'flex', minWidth: 0, minHeight: 0, flex: 1, flexDirection: 'column' }}>
       {native.render('sidebar.right.pane.tab', {}, { entryKey, hookContext: occurrence, fallback })}
     </div>
     {preview !== undefined && previewOccurrence !== undefined ? <div data-workbench-native-resource-preview style={{ display: 'flex', minWidth: 0, minHeight: 0, flex: 1, flexDirection: 'column', borderTop: '.5px solid var(--dsw-alias-border-l3, color-mix(in srgb, currentColor 16%, transparent))' }}>
@@ -594,6 +663,7 @@ export function NativeSidebarAreaEditor({
         fallback: <p role="status" style={{ margin: 0, padding: 12 }}>{t('editor.noDshResourcePreviewIsAvailable')}</p>,
       })}
     </div> : null}
+    {native.renderCompactionPreview(areaVisible)}
     {children}
   </section>
 }

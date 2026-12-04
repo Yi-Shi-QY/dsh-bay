@@ -4,7 +4,7 @@ import { retainWorkbenchArea } from '../src/client/native-area-reference.ts'
 function sessionsWith(known: Set<string>) {
   const released: string[] = []
   const sessions = {
-    retain: vi.fn((sessionId: string) => {
+    retain: vi.fn((sessionId: string, _options: { source: string; facets?: Record<string, true> }) => {
       if (!known.has(sessionId)) throw new Error(`sessions.retain: unknown session ${sessionId}`)
       return { binding: { sessionId }, ready: Promise.resolve(), release: () => { released.push(sessionId) } }
     }),
@@ -16,8 +16,13 @@ function sessionsWith(known: Set<string>) {
 describe('Workbench Area native reference', () => {
   it('retains a Session the catalog already knows without refreshing it', async () => {
     const { sessions } = sessionsWith(new Set(['session-a']))
-    const lease = retainWorkbenchArea(sessions as never, { sessionId: 'session-a' as never, areaId: 'area', claim: 'claim' })
+    const lease = retainWorkbenchArea(sessions as never, {
+      sessionId: 'session-a' as never, areaId: 'area', claim: 'claim', facets: { conversation: true },
+    })
     await expect(lease.ready).resolves.toMatchObject({ binding: { sessionId: 'session-a' } })
+    expect(sessions.retain).toHaveBeenCalledWith('session-a', expect.objectContaining({
+      source: 'workbenchArea', facets: { conversation: true },
+    }))
     expect(sessions.refresh).not.toHaveBeenCalled()
   })
 

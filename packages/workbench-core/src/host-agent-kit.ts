@@ -2,8 +2,9 @@
  * Host registry of extension executors for assembled agents.
  */
 
-import { AGENT_KIT_MODULE_PATTERN, type AgentKitContributionV1, type AgentKitInventoryV1, type AgentKitSkillV1, type AgentKitToolEffectV1, type AgentKitToolV1, type WorkbenchAgentKitV1 } from './agent-kit-contract.ts'
-import type { WorkbenchAgentDefinitionV1 } from './agent-assembly-model.ts'
+import { AGENT_KIT_MODULE_PATTERN, type AgentKitCapabilityV1, type AgentKitContributionV1, type AgentKitInventoryV1, type AgentKitSkillV1, type AgentKitToolEffectV1, type AgentKitToolV1, type WorkbenchAgentKitV1 } from './agent-kit-contract.ts'
+import type { AgentCapabilityApprovalV2, WorkbenchAgentDefinitionV1 } from './agent-assembly-model.ts'
+import { createAgentKitCliTool } from './host-agent-kit-cli.ts'
 
 const ITEM_ID = /^[a-z0-9][a-z0-9._:-]{0,127}$/iu
 const EFFECTS = new Set(['read', 'write', 'external'])
@@ -26,19 +27,20 @@ export class HostAgentKit implements WorkbenchAgentKitV1 {
   register(contribution: AgentKitContributionV1): () => void {
     if (!AGENT_KIT_MODULE_PATTERN.test(contribution.moduleId)) throw new Error(`Agent kit moduleId is invalid: ${contribution.moduleId}`)
     const prefix = contribution.moduleId + '.'
-    const tools = [...contribution.tools ?? []], skills = [...contribution.skills ?? []]
+    const tools = [...contribution.tools ?? [], ...(contribution.cliTools ?? []).map(createAgentKitCliTool)]
+    const skills = [...contribution.skills ?? []]
     const names = new Set([...this.tools.keys()].map(agentKitToolName))
     const skillNames = new Set([...this.skills.keys()].map(agentKitSkillName))
     for (const tool of tools) {
       if (!ITEM_ID.test(tool.id) || !tool.id.startsWith(prefix)) throw new Error(`Agent kit tool id must start with ${prefix}: ${tool.id}`)
       if (this.tools.has(tool.id) || names.has(agentKitToolName(tool.id))) throw new Error(`Agent kit tool conflict: ${tool.id}`)
-      if (typeof tool.execute !== 'function' || !EFFECTS.has(tool.effect) || typeof tool.description !== 'string' || typeof tool.input !== 'object' || tool.input === null) throw new Error(`Agent kit tool is invalid: ${tool.id}`)
+      if (typeof tool.execute !== 'function' || !EFFECTS.has(tool.effect) || typeof tool.description !== 'string' || tool.input?.type !== 'object' || !validVersion(tool.version)) throw new Error(`Agent kit tool is invalid: ${tool.id}`)
       names.add(agentKitToolName(tool.id))
     }
     for (const skill of skills) {
       if (!ITEM_ID.test(skill.id) || !skill.id.startsWith(prefix)) throw new Error(`Agent kit skill id must start with ${prefix}: ${skill.id}`)
       if (this.skills.has(skill.id) || skillNames.has(agentKitSkillName(skill.id))) throw new Error(`Agent kit skill conflict: ${skill.id}`)
-      if (typeof skill.content !== 'string' || !skill.content.trim() || typeof skill.description !== 'string') throw new Error(`Agent kit skill is invalid: ${skill.id}`)
+      if (typeof skill.content !== 'string' || !skill.content.trim() || typeof skill.description !== 'string' || !validVersion(skill.version)) throw new Error(`Agent kit skill is invalid: ${skill.id}`)
       skillNames.add(agentKitSkillName(skill.id))
     }
     for (const tool of tools) this.tools.set(tool.id, tool)
@@ -56,9 +58,30 @@ export class HostAgentKit implements WorkbenchAgentKitV1 {
 
   inventory(): AgentKitInventoryV1 {
     return {
+      capabilities: this.catalog(),
       tools: [...this.tools.values()].map(tool => ({ id: tool.id, effect: tool.effect })).sort((left, right) => left.id.localeCompare(right.id)),
       skills: [...this.skills.keys()].sort(),
     }
+  }
+
+  catalog(): readonly AgentKitCapabilityV1[] {
+    const tools: AgentKitCapabilityV1[] = [...this.tools.values()].map(tool => ({
+      id: tool.id, kind: 'tool', version: tool.version, ...(tool.name === undefined ? {} : { name: tool.name }), description: tool.description,
+      effect: tool.effect, input: structuredClone(tool.input),
+    }))
+    const skills: AgentKitCapabilityV1[] = [...this.skills.values()].map(skill => ({
+      id: skill.id, kind: 'skill', version: skill.version, ...(skill.name === undefined ? {} : { name: skill.name }), description: skill.description,
+    }))
+    return [...tools, ...skills].sort((left, right) => left.id.localeCompare(right.id))
+  }
+
+  capability(id: string): AgentKitCapabilityV1 | undefined {
+    return this.catalog().find(capability => capability.id === id)
+  }
+
+  matchesApproval(approval: AgentCapabilityApprovalV2): boolean {
+    const capability = (approval.kind === 'tool' ? this.tools : this.skills).get(approval.id)
+    return capability?.version === approval.version
   }
 
   tool(id: string): AgentKitToolV1 | undefined { return this.tools.get(id) }
@@ -84,4 +107,8 @@ export class HostAgentKit implements WorkbenchAgentKitV1 {
   }
 
   private notify() { for (const listener of [...this.listeners]) listener() }
+}
+
+function validVersion(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= 128
 }

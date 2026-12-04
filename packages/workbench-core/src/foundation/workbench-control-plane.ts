@@ -15,6 +15,7 @@ export const WORKBENCH_CONTROL_PLANE_SERVICE_NAME = 'workbenchControlPlane'
 
 /** The small Settings seam required by the Control Plane. */
 export interface WorkbenchControlPlaneSettings {
+  subscribe?(listener: () => void): () => void
   getSnapshot(): {
     status: 'loading' | 'ready' | 'unavailable'
     value: WorkbenchSettingsV4 | undefined
@@ -179,6 +180,36 @@ export interface EnsureEditorResultV1 {
  * class never edits the React Frame or the native plugin registry directly.
  */
 export class WorkbenchControlPlane {
+  /** Observe the settings snapshots that back this client's Control Plane. */
+  subscribe(listener: () => void): () => void {
+    return this.options.settings.subscribe?.(listener) ?? (() => {})
+  }
+
+  /**
+   * Subscribe to context changes for a specific Area.
+   * The listener fires whenever the Area's context revision changes.
+   */
+  subscribeArea(workbenchId: string, areaId: string, listener: () => void): () => void {
+    const findArea = () => this.inspect(workbenchId).areas.find(a => a.areaId === areaId)
+    let previous = findArea()?.context.revision
+    return this.subscribe(() => {
+      const current = findArea()?.context.revision
+      if (current !== previous) { previous = current; listener() }
+    })
+  }
+
+  /**
+   * Subscribe to context changes for a specific Project.
+   * The listener fires whenever the Project's context revision changes.
+   */
+  subscribeProject(workbenchId: string, projectId: string, listener: () => void): () => void {
+    const findProject = () => this.inspect(workbenchId).projects?.find(p => p.projectId === projectId)
+    let previous = findProject()?.context?.revision
+    return this.subscribe(() => {
+      const current = findProject()?.context?.revision
+      if (current !== previous) { previous = current; listener() }
+    })
+  }
   private readonly now: () => number
   private readonly createId: (kind: string) => string
   private readonly idempotent = new Map<string, unknown>()

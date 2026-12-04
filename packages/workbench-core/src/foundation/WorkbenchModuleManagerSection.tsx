@@ -1,8 +1,10 @@
 import { useWorkbenchLocale } from './workbench-locale.ts'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type ReactNode } from 'react'
 import { IconDownloadOutlineMedium, IconRefreshOutlineMedium, IconFolderOpenOutlineMedium, IconCordisPluginOutlineMedium,
-  IconNewChatOutlineMedium, IconBranchOutlineMedium, IconCheckOutlineMedium, IconChevronDownOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+  IconCheckOutlineMedium, IconChevronDownOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
 import { ImportWorkbenchIcon } from './WorkbenchActionIcons.tsx'
+import { WorkbenchEditorIcon } from './WorkbenchEditorIcon.tsx'
+import { resolveWorkbenchEditorPresentation } from './catalog.ts'
 import type { WorkbenchModuleManagerSnapshotV1, WorkbenchModuleManagerV1 } from '../module-manager.ts'
 import { WORKBENCH_TEAM_TRUST_ROOT_V1 } from '../signed-catalog.ts'
 import { WORKBENCH_CORE_VERSION, WORKBENCH_DSH_GENERATION } from '../release-compatibility.ts'
@@ -274,9 +276,12 @@ export function WorkbenchModuleManagerSection({ moduleManager, workbenchDirector
       </div>
        <div className={css.pageHeading}><h3>{t('modules.managePageVisibility')}</h3><span id={scopeId} className={css.subtle}>{t('modules.controlsTheAddPageMenuOnlyManage')}</span></div>
       <div className={css.pages}>
-      {pages.map(page => <article className={css.page} key={page.id} data-module-page={page.id}>
+      {pages.map(page => {
+        const editor = liveEditors.find(candidate => candidate.id === page.id && candidate.scope === page.scope)
+        const presentation = resolveWorkbenchEditorPresentation(editor ?? { id: page.id, scope: page.scope, label: page.label, icon: page.preview })
+        return <article className={css.page} key={page.id} data-module-page={page.id}>
         <div className={css.pageRow}>
-          <span className={css.pageIcon} data-kind={page.preview}>{page.preview === 'trajectory' ? <IconBranchOutlineMedium /> : page.preview === 'extension' ? <IconCordisPluginOutlineMedium /> : <IconNewChatOutlineMedium />}</span>
+          <span className={css.pageIcon} data-kind={page.preview}><WorkbenchEditorIcon name={presentation.icon} iconSvg={presentation.iconSvg} nativeIcon={presentation.nativeIcon} /></span>
           <div className={css.pageTitle}><h4>{page.label}</h4><span className={css.subtle}>{page.scope === 'root' ? '独立新对话' : '绑定已有会话'}</span></div>
           {(() => {
             const available = liveEditors.some(editor => editor.id === page.id && editor.scope === page.scope)
@@ -295,7 +300,8 @@ export function WorkbenchModuleManagerSection({ moduleManager, workbenchDirector
           })()}
         </div>
         <details className={css.pageDetails}><summary><IconChevronDownOutlineMedium />{t('modules.pagePreview')}</summary><PagePreview kind={page.preview} /></details>
-      </article>)}</div>
+      </article>
+      })}</div>
       {pages.length === 0 ? <p className={css.empty}>{t('modules.pagePreviewUnavailable')}</p> : null}
        {onShare === undefined ? null : <footer className={css.sectionFooter}><span className={css.subtle}>{t('modules.appliesToAllWorkbenchesAndOnlyAffects')}</span>
         <button className={css.command} type="button" disabled={busy} onClick={() => onShare('export')}><IconDownloadOutlineMedium />{t('modules.exportWorkbenchLayout')}</button></footer>}

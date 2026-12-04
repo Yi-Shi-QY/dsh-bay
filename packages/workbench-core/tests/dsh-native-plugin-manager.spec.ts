@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createWorkbenchDshNativePluginManagerAdapterV1, type DshNativePluginManagerV1 } from '../src/dsh-native-plugin-manager.ts'
 
 const identity = { moduleId: 'workbench.conversation-suite', version: '0.2.0-rc.1', artifactDigest: 'a'.repeat(64) } as const
@@ -20,9 +22,10 @@ function manager() {
 }
 
 function adapter(native: DshNativePluginManagerV1, ownership = new Set<string>()) {
+  const profile = join(tmpdir(), 'profiles', 'native')
   return createWorkbenchDshNativePluginManagerAdapterV1({
-    profile: 'C:\\profiles\\native', packageName: '@dsh-workbench/conversation-suite', moduleId: identity.moduleId,
-    native, capabilities: () => [], artifactPath: item => `C:\\profiles\\native\\.dsh-workbench\\${item.artifactDigest}.tgz`,
+    profile, packageName: '@dsh-workbench/conversation-suite', moduleId: identity.moduleId,
+    native, capabilities: () => [], artifactPath: item => join(profile, '.dsh-workbench', `${item.artifactDigest}.tgz`),
     isArtifactAvailable: () => true, inspectArtifact: vi.fn(async () => undefined), verify: vi.fn(async () => undefined),
     ownedIdentity: moduleId => ownership.has(moduleId) ? identity : undefined,
     ownership: { has: moduleId => ownership.has(moduleId), add: moduleId => { ownership.add(moduleId) }, remove: moduleId => { ownership.delete(moduleId) } },

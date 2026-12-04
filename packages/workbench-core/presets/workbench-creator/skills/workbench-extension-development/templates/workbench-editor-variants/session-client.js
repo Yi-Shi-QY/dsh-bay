@@ -1,30 +1,30 @@
-// DSH 0.2.2-rc.3 upstream commit: ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c
-// Drop-in variant for a Workbench Area editor that follows one exact Session.
-// Copy this file over client.js after updating package.json and cordis.patch.yml.
+// DSH 0.2.3-alpha.3 upstream commit: 841f76d3c51966375ebed9b25512ebce4ac02079
+// Session variant for both surfaces. Update the manifest's editor declaration
+// to match this declaration when copying it over client.js.
 window.__ModuleLoader__.load({
   id: '@local/workbench-editor-example',
   factory(require) {
     function createEditor(React) {
       const h = React.createElement
       function Editor(owner) {
-        React.useEffect(() => owner.registerCloseGuard?.(() => true), [owner.registerCloseGuard])
         if (owner.sessionId === undefined) {
           return h('section', { style: { padding: 16, color: 'inherit' }, 'data-workbench-editor-example': true },
             h('h2', { style: { margin: 0 } }, '等待绑定对话'),
             h('p', { style: { opacity: 0.75 } }, '这个内页需要当前区域中的一个具体对话。请从区域内页菜单选择或新建对话。'))
         }
+        const acknowledged = owner.state?.acknowledged === true
         return h('section', {
           style: { display: 'grid', gap: 8, padding: 16, minHeight: '100%', color: 'inherit' },
           'data-workbench-editor-example': true,
         },
         h('h2', { style: { margin: 0 } }, 'Session 内页示例'),
-        h('p', { style: { margin: 0, opacity: 0.75 } }, `Workspace ${owner.workspaceId ?? '未知'}`),
         h('p', { style: { margin: 0, opacity: 0.75 } }, `Session ${owner.sessionId}`),
         h('p', { style: { margin: 0, opacity: 0.75 } }, `实例 ${owner.runtimeIdentity ?? owner.instanceId}`),
         h('button', {
           type: 'button',
-          onClick: () => owner.setState({ schemaVersion: 1, acknowledged: true }),
-        }, '记录本机状态'))
+          'aria-pressed': acknowledged,
+          onClick: () => owner.setState({ schemaVersion: 1, acknowledged: !acknowledged }),
+        }, '标记已读'))
       }
       return Editor
     }
@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
       scope: 'session',
       label: 'Session 内页示例',
       requiredBinding: 'session',
-      presentation: { floating: false },
+      presentation: { floating: false, sidebar: true },
       binding: { requirement: 'session', unbound: 'pending', sharing: 'independent' },
       state: { schemaVersion: 1, maxBytes: 16 * 1024, restore: 'if-valid', share: 'portable' },
       runtime: { background: 'pause', collapsed: 'dispose', reacquire: 'on-visible' },
@@ -44,8 +44,8 @@ window.__ModuleLoader__.load({
       moduleId: 'workbench.editor-example',
       apiVersion: 1,
       editorIds: ['workbench.example'],
-      coreCompatibility: '>=0.1.1 <0.1.3',
-      dshGeneration: '0.2.2-rc.3',
+      coreCompatibility: '0.1.3-alpha.1',
+      dshGeneration: '0.2.3-alpha.3',
     }
 
     return {

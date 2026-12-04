@@ -3,7 +3,9 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { createWorkbenchOfficialAreaEditors } from '../src/client/official-area-editors.tsx'
-import { closeWorkbenchNative } from '../src/client/native-sidebar-area-editor.tsx'
+import { closeWorkbenchNative, NativeSidebarAreaEditor } from '../src/client/native-sidebar-area-editor.tsx'
+import type { SidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import { getWorkbenchNativeTabTitle } from '../src/client/native-tab-title-registry.tsx'
 import { ScheduleTaskTabTitle } from '@deepseek-ai/dsh-client-ui-schedule/src/client/ScheduleTaskTabTitle.tsx'
 import { TaskTabBindings } from '@deepseek-ai/dsh-client-ui-schedule/src/client/task-tab-bindings.ts'
 
@@ -85,6 +87,28 @@ it('restores the official schedule target from its Area resource address without
 })
 
 describe('Workbench native Sidebar Area editor lifecycle', () => {
+
+  it('uses the resource title in tab info and in the chip when no title slot is registered', async () => {
+    const fixture = nativeContext()
+    fixture.install({
+      options: { key: 'community.report' },
+      component: ({ useTabInfo }) => <p>{useTabInfo().tab.title}</p>,
+    })
+    const identity = 'community-resource-title'
+    const titleForAddress = (address: string) => 'Report ' + address.split('/').at(-1)
+    const page = (id: string) => <NativeSidebarAreaEditor
+      owner={{ ...owner(), runtimeIdentity: identity, state: { nativeContentId: 'dsh-resource://community/report/' + id } }}
+      ctx={fixture.context as never} kind="community-report" entryKey="community.report" title="Reports"
+      titleForAddress={titleForAddress} requiresResource acceptsResource={() => true} />
+    const view = render(page('42'))
+    expect(await screen.findByText('Report 42')).toBeTruthy()
+    view.rerender(page('84'))
+    expect(await screen.findByText('Report 84')).toBeTruthy()
+    const chip = getWorkbenchNativeTabTitle(identity)
+    expect(chip).toBeDefined()
+    render(chip?.())
+    expect(screen.getAllByText('Report 84')).toHaveLength(2)
+  })
 
   it('switches from fallback to the DSH body when registration arrives, then back when it is removed', async () => {
     const fixture = nativeContext()
@@ -177,5 +201,48 @@ describe('Workbench native Sidebar Area editor lifecycle', () => {
     act(() => closeWorkbenchNative(one))
     expect(signal.aborted).toBe(true); expect(other.aborted).toBe(false)
     act(() => closeWorkbenchNative(two))
+  })
+
+  it('discards delayed community actions from the old binding even when the Session is unchanged', async () => {
+    const fixture = nativeContext()
+    const snapshots = new Set<SidebarRightTabInfo['tab']>()
+    fixture.install({
+      options: { key: 'community.sidebar' },
+      component: ({ useTabInfo }: { useTabInfo(): SidebarRightTabInfo }) => {
+        snapshots.add(useTabInfo().tab)
+        return <span>Community page</span>
+      },
+    } as never)
+    const first = { ...owner(), bindingGeneration: 1, openNativeTab: vi.fn(), openConversationResource: vi.fn(() => 'handled' as const) }
+    const second = { ...owner(), bindingGeneration: 2, openNativeTab: vi.fn(), openConversationResource: vi.fn(() => 'handled' as const) }
+    const identity = 'community-rebind-test'
+    const page = (source: typeof first) => <NativeSidebarAreaEditor owner={{ ...source, runtimeIdentity: identity }} ctx={fixture.context as never}
+      kind={'community'} entryKey={'community.sidebar'} acceptsResource={() => true} />
+    const view = render(page(first))
+    await screen.findByText('Community page')
+    const old = [...snapshots].at(-1)!
+    let finish!: () => void
+    const delayed = new Promise<void>(resolve => { finish = resolve }).then(() => {
+      old.actions.openResource('dsh-resource://community/stale')
+      old.actions.openTab('community')
+      old.actions.close()
+    })
+    view.rerender(page(second))
+    await waitFor(() => expect([...snapshots].at(-1)?.actions).not.toBe(old.actions))
+    expect(old.signal.aborted).toBe(true)
+    finish()
+    await delayed
+    for (const source of [first, second]) {
+      expect(source.openNativeTab).not.toHaveBeenCalled()
+      expect(source.openConversationResource).not.toHaveBeenCalled()
+      expect(source.close).not.toHaveBeenCalled()
+    }
+    const current = [...snapshots].at(-1)!
+    current.actions.openTab('community')
+    current.actions.openResource('dsh-resource://community/current')
+    expect(second.openNativeTab).toHaveBeenCalledExactlyOnceWith('community', { floating: false })
+    expect(second.openConversationResource).toHaveBeenCalledExactlyOnceWith('dsh-resource://community/current', { floating: false })
+    act(() => closeWorkbenchNative(identity))
+    expect(current.signal.aborted).toBe(true)
   })
 })

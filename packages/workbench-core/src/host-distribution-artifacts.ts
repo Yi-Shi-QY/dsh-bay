@@ -10,7 +10,7 @@ import { readWorkbenchArtifactFiles } from './host-artifact-files.ts'
 import { canonicalJson } from './foundation/workbench-sharing.ts'
 import { safeRuntimePath, type WorkbenchPackageDependencyV4 } from './foundation/workbench-package-v4.ts'
 import { WORKBENCH_CORE_VERSION, WORKBENCH_DSH_GENERATION } from './release-compatibility.ts'
-import { workbenchEditorDeclarationFailureV1 } from './module-contract.ts'
+import { workbenchEditorDeclarationFailureV1, type WorkbenchEditorDeclarationV1 } from './module-contract.ts'
 import { workbenchCoreCompatibilitySatisfies } from './module-source.ts'
 import { portableStateSafe } from './foundation/workbench-layout-package.ts'
 
@@ -34,7 +34,7 @@ export interface DistributionPackageManifest {
   scripts?: Record<string, string>; dependencies?: Record<string, string>; optionalDependencies?: Record<string, string>; peerDependencies?: Record<string, string>
   dsh: { bundle?: { patch?: string | string[] }; client?: unknown; workbench: {
     moduleId: string; coreCompatibility: string; dshGeneration: string; editorIds: string[]; permissions?: string[]
-    editors?: { editorId: string; scope: 'root' | 'session' }[]
+    editors?: WorkbenchEditorDeclarationV1[]
     distribution?: { version: 1; exportPolicy: 'embed' | 'reference' | 'forbid'; runtimeKind?: 'client-only' | 'client-host'; runtimeFiles: string[]; requires: string[]; registryUrl?: string }
   } }
 }

@@ -23,7 +23,7 @@ function contextFor(input: {
 }
 
 describe('Workbench native Sidebar registration probe', () => {
-  it('accounts for every stable RC2 Sidebar body shipped in the installed official UI sources', () => {
+  it('accounts for every stable Sidebar body shipped in the installed official UI sources', () => {
     const vendor = path.resolve('node_modules/@deepseek-ai')
     const registrations: string[] = []
     const scan = (directory: string, provider: string): void => {
@@ -31,7 +31,9 @@ describe('Workbench native Sidebar registration probe', () => {
         const absolute = path.join(directory, file.name)
         if (file.isDirectory()) { scan(absolute, provider); continue }
         if (!/\.tsx?$/u.test(file.name) || file.name.endsWith('.d.ts')) continue
-        const parsed = ts.createSourceFile(absolute, readFileSync(absolute, 'utf8'), ts.ScriptTarget.Latest, true)
+        const text = readFileSync(absolute, 'utf8')
+        if (!text.includes('sidebar.right.pane.tab')) continue
+        const parsed = ts.createSourceFile(absolute, text, ts.ScriptTarget.Latest, true)
         const visit = (node: ts.Node): void => {
           if (ts.isPropertyAssignment(node) && node.name.getText(parsed) === 'name'
             && ts.isStringLiteral(node.initializer) && node.initializer.text === 'sidebar.right.pane.tab') {
@@ -57,6 +59,7 @@ describe('Workbench native Sidebar registration probe', () => {
       '@deepseek-ai/dsh-client-ui-sidebar-terminal',
       '@deepseek-ai/dsh-client-ui-sidebar-browser',
       '@deepseek-ai/dsh-client-ui-sidebar-documentpreview',
+      '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/compaction',
       '@deepseek-ai/dsh-client-ui-deliverables',
       '@deepseek-ai/dsh-client-ui-plan',
       '@deepseek-ai/dsh-client-ui-schedule/task',
@@ -66,6 +69,8 @@ describe('Workbench native Sidebar registration probe', () => {
     expect(workbenchReadyNativeSidebarDefinitions().map(item => item.kind)).toEqual([
       'files', 'terminal', 'browser', 'documentpreview', 'changes-review', 'plan', 'schedule-task', 'guide', 'subagent-chat',
     ])
+    expect(WORKBENCH_NATIVE_SIDEBAR_DEFINITIONS.filter(item => item.projection === 'transient').map(item => item.entryKey))
+      .toEqual(['@deepseek-ai/dsh-client-ui-sidebar-documentpreview/compaction'])
     expect(WORKBENCH_NATIVE_SIDEBAR_DEFINITIONS.filter(item => item.projection === 'resource-pending')).toHaveLength(0)
   })
 

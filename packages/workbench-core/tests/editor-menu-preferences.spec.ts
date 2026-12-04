@@ -29,7 +29,9 @@ it('rejects ambiguous names and dangling mappings while retaining mappings for t
   expect(() => changeEditorMenuPreferences(preferences, { type: 'assign', editorId: 'workbench.conversation', folderId: 'tools' })).toThrow('扩展')
   expect(decodeEditorMenuPreferences({ folders: [], assignments: { 'example.notes': 'gone' } })).toBeUndefined()
   expect(decodeEditorMenuPreferences({ ...preferences, assignments: { 'temporarily.offline': 'tools' } })?.assignments).toEqual({ 'temporarily.offline': 'tools' })
-  expect(editorMenuFolder({ id: 'workbench.conversation', scope: 'session', label: '对话', category: '对话' }, preferences).name).toBe('官方内置')
+  expect(editorMenuFolder({ id: 'workbench.conversation', scope: 'session', label: '对话', category: '对话' }, preferences).labelKey).toBe('page.group.conversation')
+  expect(editorMenuFolder({ id: 'workbench.workspace-files', scope: 'root', label: '项目文件' }, preferences).labelKey).toBe('page.group.project')
+  expect(editorMenuFolder({ id: 'workbench.help', scope: 'root', label: '功能指南' }, preferences).labelKey).toBe('page.group.general')
 })
 
 it('projects the same organization in a browser while disallowing profile changes there', async () => {

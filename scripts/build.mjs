@@ -43,6 +43,8 @@ const external = [
     || name.startsWith('@dsh-workbench/')),
 ]
 
+const sidebarGuideTitle = '@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tabs/guide/GuideTitle.tsx'
+
 const result = await build({
   absWorkingDir: core,
   entryPoints: ['src/client/index.ts'],
@@ -53,6 +55,8 @@ const result = await build({
   format: 'cjs',
   target: 'es2022',
   external,
+  // DSH's desktop module table exposes client packages, not their source files.
+  alias: { [sidebarGuideTitle]: fileURLToPath(import.meta.resolve(sidebarGuideTitle)) },
   write: false,
   metafile: true,
   define: {
@@ -77,6 +81,10 @@ if (js === undefined) throw new Error('Client bundle did not produce JavaScript'
 if (/\bprocess\.env\.DSH_CLIENT_/u.test(js)) throw new Error('Browser bundle retains unresolved DSH build metadata')
 const css = result.outputFiles.find(file => file.path.endsWith('.css'))?.text ?? ''
 const imports = [...new Set(Object.values(result.metafile.outputs).flatMap(output => output.imports.filter(item => item.external).map(item => item.path)))].sort()
+const sourceExternals = imports.filter(name => name.startsWith('@deepseek-ai/') && name.includes('/src/'))
+if (sourceExternals.length > 0) {
+  throw new Error(`DSH source imports must be bundled locally: ${sourceExternals.join(', ')}`)
+}
 if (imports.includes('@deepseek-ai/dsh-api-workspace-controller/default-workspace')) {
   throw new Error('The default-workspace helper must be bundled locally; it has no client module-table row')
 }
@@ -100,7 +108,7 @@ writeFileSync(path.join(core, 'lib/build-inputs.json'), JSON.stringify({
   workbenchVersion: manifest.version,
   defaultInstall: [WORKBENCH_PACKAGE_NAME],
   excludedModules: ['@dsh-workbench/conversation-suite', '@dsh-workbench/svgdeepseek-pet'],
-  more: { workbench: 'deferred', official: 'rc3-ui-entry-customization-only' },
+  more: { workbench: 'deferred', official: 'ui-entry-customization-only' },
   inputs,
   hostInputs: Object.keys(hostResult.metafile.inputs).sort().map(file => ({
     path: file.replaceAll(String.fromCharCode(92), '/'),

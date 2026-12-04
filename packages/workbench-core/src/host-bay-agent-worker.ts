@@ -67,7 +67,7 @@ export class NativeBayWorkerRuntime implements BayAgentWorkerRuntimeV1 {
     const prepared = { ...assignment, ...result, workerSessionId: target.sessionId }
     try {
       await this.options.decorate(target.sessionId, item, prepared)
-      await this.options.deliver(target.sessionId, 'assignment:' + assignment.assignmentId, '执行以下 Bay Agent 任务。完成、受阻或需要输入时调用 bay_report；不要把空闲状态当成完成。\n' + input.prompt, () => {
+      await this.options.deliver(target.sessionId, 'assignment:' + assignment.assignmentId, input.prompt, () => {
         this.assertTarget(item, prepared)
       })
       await this.observeAssignment({ workItem: item, assignment: prepared })
@@ -85,13 +85,12 @@ export class NativeBayWorkerRuntime implements BayAgentWorkerRuntimeV1 {
     const controller = new AbortController()
     this.workers.set(id, { ...input, controller })
     await this.options.decorate(input.assignment.workerSessionId, input.workItem, input.assignment)
-    void this.monitor(id, input.assignment.workerSessionId, controller.signal).catch(async error => {
+    void this.monitor(id, input.assignment.workerSessionId, input.assignment.nativeInputPending ?? false, controller.signal).catch(async error => {
       if (!controller.signal.aborted) await this.report({ type: 'assignment.failed', runtimeAssignmentId: id, error: String(error) })
     }).catch(() => {})
   }
-  private async monitor(id: string, sessionId: string, signal: AbortSignal) {
+  private async monitor(id: string, sessionId: string, pendingInput: boolean, signal: AbortSignal) {
     // This is an observer only: restart never replays a possibly accepted prompt.
-    let pendingInput = false
     while (!signal.aborted && this.workers.has(id)) {
       await new Promise<void>(resolve => { const abort = () => { clearTimeout(timer); resolve() }; const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve() }, 1500); signal.addEventListener('abort', abort, { once: true }) })
       if (signal.aborted) return
@@ -105,20 +104,26 @@ export class NativeBayWorkerRuntime implements BayAgentWorkerRuntimeV1 {
         return
       }
       const state = await this.options.sessions.state({ sessionId: sessionId as never }, signal)
+      if (signal.aborted) return
       if (state.pendingInput.length) {
         pendingInput = true
         await this.report({ type: 'assignment.input_required', runtimeAssignmentId: id, question: 'Worker 需要原生授权或答复，请打开该 Worker 对话处理。' })
         continue
       }
       if (pendingInput) { pendingInput = false; await this.report({ type: 'assignment.input_cleared', runtimeAssignmentId: id }) }
+      if (signal.aborted) return
       if (!state.running && !state.queue?.length) {
-        this.workers.delete(id)
-        await this.report({ type: 'assignment.report', runtimeAssignmentId: id, state: 'waiting', summary: 'Worker 已停止输出，但没有提交完成报告。请检查结果后决定是否恢复。' })
+        try {
+          await this.report({ type: 'assignment.report', runtimeAssignmentId: id, state: 'waiting',
+            summary: `Worker「${worker.workItem.objective.slice(0, 160)}」已停止但未提交结果。请打开 Worker 对话检查已有产出，再决定是否恢复。` })
+        } finally {
+          this.finish(id)
+        }
         return
       }
     }
   }
-  private assertTarget(item: BayAgentWorkItemV1, assignment: BayAgentAssignmentV1) {
+  assertTarget(item: BayAgentWorkItemV1, assignment: BayAgentAssignmentV1) {
     const snapshot = this.options.plane.inspect(item.workbenchId), area = item.projectId ? projectExecutionTarget(snapshot, item.projectId, item.areaId) : snapshot.areas.find(row => row.areaId === item.areaId)
     if (!area || area.archived || assignment.lease?.projectGeneration !== area.project?.generation) throw new Error('Worker project changed')
     if (snapshot.sessions !== undefined && !snapshot.sessions.some(row => row.sessionId === assignment.workerSessionId && (item.projectId ? row.projectId === item.projectId : row.areaId === item.areaId) && row.workspaceId === area.project?.workspaceId)) throw new Error('Worker conversation ownership changed')

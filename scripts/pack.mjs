@@ -36,7 +36,7 @@ const buildInputs = JSON.parse(readFileSync(path.join(core, 'lib/build-inputs.js
 if (buildInputs.workbenchVersion !== manifest.version) throw new Error('Build/package version mismatch')
 if (buildInputs.packageName !== manifest.name) throw new Error('Build/package name mismatch')
 const candidate = {
-  status: 'public-beta',
+  status: /-alpha\./u.test(manifest.version) ? 'public-alpha' : 'public-beta',
   candidateId: buildInputs.candidateId,
   product: 'DSH Bay',
   packageName: manifest.name,
