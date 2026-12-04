@@ -2,7 +2,7 @@
 
 更新时间：2026-11-11（文档与引用复核；未改变接口版本）
 规范版本：1.1
-适用基线为 Workbench Core `0.1.3-dsh-alpha.3.2`、DSH `0.2.3-alpha.3`（commit `841f76d3c51966375ebed9b25512ebce4ac02079`）。
+适用基线为 Workbench Core `0.1.3-alpha.1`、DSH `0.2.3-alpha.3`（commit `841f76d3c51966375ebed9b25512ebce4ac02079`）。
 状态：**Core 接口与自动化合同说明；正式桌面扩展生命周期验收仍未完成**
 
 本文是开发新的 Workbench 容器内页扩展时的主规范。可安装的主模板位于 `packages/workbench-core/presets/workbench-creator/skills/workbench-extension-development/templates/workbench-editor/`，Session 变体位于相邻的 `templates/workbench-editor-variants/session-client.js`。若模板与本文不一致，以对应目标 Core/DSH 版本的公开导出、类型、测试和锁定文件为准；不要复制本文以外版本的 Slot 参数或 API。
@@ -119,7 +119,7 @@ my-workbench-extension/
       "kind": "extension",
       "delivery": "direct-source",
       "version": "1.0.0",
-      "coreCompatibility": "0.1.3-dsh-alpha.3.2",
+      "coreCompatibility": "0.1.3-alpha.1",
       "dshGeneration": "0.2.3-alpha.3",
       "activation": "restart-only",
       "scope": "root",
@@ -159,7 +159,7 @@ const extension = {
   moduleId: 'example.my-extension',
   apiVersion: 1,
   editorIds: ['example.my-extension.main'],
-  coreCompatibility: '0.1.3-dsh-alpha.3.2',
+  coreCompatibility: '0.1.3-alpha.1',
   dshGeneration: '0.2.3-alpha.3',
 }
 

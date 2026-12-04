@@ -5,7 +5,7 @@ description: Develop, upgrade, validate, and package installable Bay inner-page 
 
 # Develop Workbench Inner-Page Extensions
 
-Workbench Core `0.1.3-dsh-alpha.3.2` on DSH `0.2.3-alpha.3` (commit `841f76d3c51966375ebed9b25512ebce4ac02079`) publishes this Skill through the DSH Skill registry.
+Workbench Core `0.1.3-alpha.1` on DSH `0.2.3-alpha.3` (commit `841f76d3c51966375ebed9b25512ebce4ac02079`) publishes this Skill through the DSH Skill registry.
 
 In Creator, users can start this workflow from the `/create-workbench-extension` slash shortcut. It is a user-only alias for this Skill: it injects these same instructions into the Creator turn, while the canonical `workbench-extension-development` name remains available to the model's Skill catalog.
 
@@ -237,7 +237,7 @@ For a real offline check, run the template through the Host distribution prepara
 
 Before handing an extension to a Workbench user, record:
 
-- Workbench Core `0.1.3-dsh-alpha.3.2`, DSH `0.2.3-alpha.3`, package name, module ID and all editor IDs.
+- Workbench Core `0.1.3-alpha.1`, DSH `0.2.3-alpha.3`, package name, module ID and all editor IDs.
 - For every editor: root/session scope, project/Session requirement, unbound behavior, state schema/maxBytes/share policy, lifecycle and resource routes.
 - Exact DSH runtime/bundle/Slot identity mapping and the Workbench consent result.
 - Extension artifact runtime file list, dependency lock, SHA-256/integrity and whether the artifact was embedded in `offline-embedded` mode.

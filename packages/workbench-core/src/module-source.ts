@@ -178,6 +178,8 @@ export function workbenchVersionSatisfies(version: string, range: string): boole
 /** Keep exact declarations valid across revisions of the same Core candidate line. */
 export function workbenchCoreCompatibilitySatisfies(version: string, range: string): boolean {
   if (workbenchVersionSatisfies(version, range)) return true
+  // The public Alpha supersedes the internal candidates for DSH 0.2.3-alpha.3.
+  if (version === '0.1.3-alpha.1' && (range === '0.1.3-dsh-alpha.3.1' || range === '0.1.3-dsh-alpha.3.2')) return true
   const candidate = /^(0\.2\.2-alpha\.\d+|0\.1\.3-dsh-alpha\.\d+)\.(\d+)$/u
   const current = candidate.exec(version)
   const required = candidate.exec(range)

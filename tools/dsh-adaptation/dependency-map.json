@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "kind": "dsh-bay-dependency-map",
   "product": "DSH Bay",
-  "candidate": "0.1.3-dsh-alpha.3.2",
+  "candidate": "0.1.3-alpha.1",
   "dshGeneration": "0.2.3-alpha.3",
   "upstreamCommit": "841f76d3c51966375ebed9b25512ebce4ac02079",
   "purpose": "Record direct declarations, host-provided DSH closure, upstream package paths, source mirrors, resource identities and verification entry points for recurring local diff and npm drift scans.",

@@ -40,7 +40,7 @@ window.__ModuleLoader__.load({
       moduleId: 'workbench.editor-example',
       apiVersion: 1,
       editorIds: ['workbench.example'],
-      coreCompatibility: '0.1.3-dsh-alpha.3.2',
+      coreCompatibility: '0.1.3-alpha.1',
       dshGeneration: '0.2.3-alpha.3',
     }
 

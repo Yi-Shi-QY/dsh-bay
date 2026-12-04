@@ -2,7 +2,7 @@
   "name": "dsh-bay-workspace",
   "description": "Open-source DSH Bay workspace for developing, validating and sharing DSH plugins",
   "private": true,
-  "version": "0.1.3-dsh-alpha.3.2",
+  "version": "0.1.3-alpha.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Yi-Shi-QY/dsh-bay.git"
