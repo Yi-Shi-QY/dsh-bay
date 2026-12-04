@@ -299,6 +299,135 @@ it('retries a failed ready relay after restart without re-sending it once delive
   expect(store.relayState('a', assignment.assignmentId)).toMatchObject({ status: 'sent', attempts: 2 })
 })
 
+it.each([
+  { state: 'waiting', status: 'needs_input', summary: 'Waiting for the source', question: 'Which source should I use?' },
+  { state: 'blocked', status: 'blocked', summary: 'The source is inaccessible', question: 'Can you grant access?' },
+])('relays a $state report and its question once to Bay Agent Main', async ({ state, status, summary, question }) => {
+  vi.useFakeTimers()
+  try {
+    const fixture = setup(), host = fixture.create(), main = await host.ensure('a')
+    const work = await host.request({ workbenchId: 'a', action: 'create', input: { areaId: 'area-a', objective: 'Read the source', workspaceId: 'workspace-a', agentPreset: 'creator' } })
+    const assignment = work.snapshot.assignments[0]!
+    const worker = fixture.agents.get(assignment.workerSessionId!)!, mainAgent = fixture.agents.get(main)!
+    await worker.tools.get('bay_report').execute({ state, summary, question })
+    await vi.advanceTimersByTimeAsync(4500)
+
+    expect(host.snapshot('a').workItems[0]?.status).toBe(status)
+    expect(mainAgent.followup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      id: 'bay-agent:report:' + assignment.assignmentId,
+      source: { kind: 'bay-agent', form: 'relay' },
+    }))
+    const text = mainAgent.inbox.nextTurn[0].content[0].text
+    expect(JSON.parse(text.split('\n').at(-1))).toMatchObject({ assignmentId: assignment.assignmentId, state, summary, question })
+  } finally { vi.useRealTimers() }
+})
+
+it('relays each native input request once and still relays the final report for the same Worker', async () => {
+  vi.useFakeTimers()
+  try {
+    const fixture = setup(), host = fixture.create(), main = await host.ensure('a')
+    const work = await host.request({ workbenchId: 'a', action: 'create', input: { areaId: 'area-a', objective: 'Read the source', workspaceId: 'workspace-a', agentPreset: 'creator' } })
+    const assignment = work.snapshot.assignments[0]!
+    const worker = fixture.agents.get(assignment.workerSessionId!)!, mainAgent = fixture.agents.get(main)!
+    const running = { running: true, active: true, queue: [], pendingInput: [] }
+    const waiting = { ...running, pendingInput: [{} as never] }
+
+    fixture.sessions.state.mockResolvedValue(waiting)
+    await vi.advanceTimersByTimeAsync(4500)
+    expect(host.snapshot('a').workItems[0]?.status).toBe('needs_input')
+    expect(mainAgent.followup).toHaveBeenCalledTimes(1)
+
+    fixture.sessions.state.mockResolvedValue(running)
+    await vi.advanceTimersByTimeAsync(3000)
+    fixture.sessions.state.mockResolvedValue(waiting)
+    await vi.advanceTimersByTimeAsync(4500)
+    expect(mainAgent.followup).toHaveBeenCalledTimes(2)
+
+    fixture.sessions.state.mockResolvedValue(running)
+    await vi.advanceTimersByTimeAsync(3000)
+    await worker.tools.get('bay_report').execute({ state: 'ready', summary: 'The source was verified' })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(mainAgent.followup).toHaveBeenCalledTimes(3)
+    const messages = mainAgent.inbox.nextTurn
+    expect(new Set(messages.map(message => message.id)).size).toBe(3)
+    expect(messages.map(message => {
+      expect(message.source).toEqual({ kind: 'bay-agent', form: 'relay' })
+      return JSON.parse(message.content[0].text.split('\n').at(-1)).state
+    })).toEqual(['needs_input', 'needs_input', 'ready'])
+  } finally { vi.useRealTimers() }
+})
+
+it('asks for confirmation when a Worker stops without a final report', async () => {
+  vi.useFakeTimers()
+  try {
+    const fixture = setup(), host = fixture.create(), main = await host.ensure('a')
+    const work = await host.request({ workbenchId: 'a', action: 'create', input: { areaId: 'area-a', objective: '核对账目', workspaceId: 'workspace-a', agentPreset: 'creator' } })
+    const assignment = work.snapshot.assignments[0]!
+    const idle = { running: false, active: true, queue: [], pendingInput: [] }
+    fixture.sessions.state.mockResolvedValue({ ...idle, queue: [{} as never] })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(host.snapshot('a').workItems[0]?.status).toBe('running')
+
+    fixture.sessions.state.mockResolvedValue(idle)
+    await vi.advanceTimersByTimeAsync(4500)
+    const snapshot = host.snapshot('a')
+    expect(snapshot.workItems[0]?.status).toBe('needs_input')
+    expect(snapshot.assignments[0]).toMatchObject({ state: 'ended', reportState: 'waiting' })
+    expect(snapshot.attention).toEqual([expect.objectContaining({ kind: 'needs_input', status: 'open', question: expect.stringContaining('Worker「核对账目」已停止但未提交结果') })])
+    const mainAgent = fixture.agents.get(main)!
+    expect(mainAgent.followup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      id: 'bay-agent:report:' + assignment.assignmentId,
+      source: { kind: 'bay-agent', form: 'relay' },
+      content: [{ type: 'text', text: expect.stringContaining('Worker「核对账目」已停止但未提交结果') }],
+    }))
+  } finally { vi.useRealTimers() }
+})
+
+it('persists throughSeq, keeps progress quiet, and does not replay a report on later status changes', async () => {
+  vi.useFakeTimers()
+  try {
+    const fixture = setup(), host = fixture.create(), main = await host.ensure('a')
+    const work = await host.request({ workbenchId: 'a', action: 'create', input: { areaId: 'area-a', objective: 'Verify a result', workspaceId: 'workspace-a', agentPreset: 'creator' } })
+    const item = work.snapshot.workItems[0]!, assignment = work.snapshot.assignments[0]!
+    const worker = fixture.agents.get(assignment.workerSessionId!)!, mainAgent = fixture.agents.get(main)!
+    const store = createBayAgentStore(fixture.profile)
+    const lastDecision = () => store.load('a').events?.findLast(row => row.kind === 'scheduler.decision')
+    await vi.advanceTimersByTimeAsync(3000)
+    const beforeProgress = lastDecision(), turnsBeforeProgress = fixture.stream.mock.calls.length
+    await worker.tools.get('bay_report').execute({ state: 'progress', summary: 'Read the first record' })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(lastDecision()).toEqual(beforeProgress)
+    expect(fixture.stream).toHaveBeenCalledTimes(turnsBeforeProgress)
+    expect(mainAgent.followup).not.toHaveBeenCalled()
+
+    await worker.tools.get('bay_report').execute({ state: 'ready', summary: 'Verified result for review' })
+    await vi.advanceTimersByTimeAsync(3000)
+    const reportSeq = store.load('a').events!.find(row => row.kind === 'assignment.report')!.seq
+    const readyDecision = lastDecision()!
+    expect(readyDecision.payload.throughSeq).toBeGreaterThanOrEqual(reportSeq)
+    expect(mainAgent.followup).toHaveBeenCalledTimes(1)
+    const turnsAfterReport = fixture.stream.mock.calls.length
+    host.dispose()
+
+    const restored = fixture.create()
+    expect(await restored.ensure('a')).toBe(main)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(lastDecision()).toEqual(readyDecision)
+    expect(fixture.stream).toHaveBeenCalledTimes(turnsAfterReport)
+    expect(mainAgent.followup).toHaveBeenCalledTimes(1)
+
+    await restored.request({ workbenchId: 'a', action: 'accept', id: item.workItemId })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(lastDecision()?.payload.throughSeq).toBeGreaterThan(Number(readyDecision.payload.throughSeq))
+    const reportBatches = fixture.stream.mock.calls.map(([request]) => {
+      const data = request.messages[0].content[0].text.split('\n## Scheduling data\n')[1]
+      return JSON.parse(data).reports
+    })
+    expect(reportBatches.flat()).toEqual([expect.objectContaining({ assignmentId: assignment.assignmentId, state: 'ready' })])
+    expect(mainAgent.followup).toHaveBeenCalledTimes(1)
+  } finally { vi.useRealTimers() }
+})
+
 it('generates a draft from a real Cordis plugin context with a separately provided LLM service', async () => {
   const fixture = setup(), root = new Context()
   await root.plugin({ name: 'draft-model-service', apply(ctx) { ctx.provide('llm', fixture.llm as never) } })

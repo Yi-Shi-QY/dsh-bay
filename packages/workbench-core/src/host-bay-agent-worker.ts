@@ -85,13 +85,12 @@ export class NativeBayWorkerRuntime implements BayAgentWorkerRuntimeV1 {
     const controller = new AbortController()
     this.workers.set(id, { ...input, controller })
     await this.options.decorate(input.assignment.workerSessionId, input.workItem, input.assignment)
-    void this.monitor(id, input.assignment.workerSessionId, controller.signal).catch(async error => {
+    void this.monitor(id, input.assignment.workerSessionId, input.assignment.nativeInputPending ?? false, controller.signal).catch(async error => {
       if (!controller.signal.aborted) await this.report({ type: 'assignment.failed', runtimeAssignmentId: id, error: String(error) })
     }).catch(() => {})
   }
-  private async monitor(id: string, sessionId: string, signal: AbortSignal) {
+  private async monitor(id: string, sessionId: string, pendingInput: boolean, signal: AbortSignal) {
     // This is an observer only: restart never replays a possibly accepted prompt.
-    let pendingInput = false
     while (!signal.aborted && this.workers.has(id)) {
       await new Promise<void>(resolve => { const abort = () => { clearTimeout(timer); resolve() }; const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve() }, 1500); signal.addEventListener('abort', abort, { once: true }) })
       if (signal.aborted) return
@@ -105,15 +104,21 @@ export class NativeBayWorkerRuntime implements BayAgentWorkerRuntimeV1 {
         return
       }
       const state = await this.options.sessions.state({ sessionId: sessionId as never }, signal)
+      if (signal.aborted) return
       if (state.pendingInput.length) {
         pendingInput = true
         await this.report({ type: 'assignment.input_required', runtimeAssignmentId: id, question: 'Worker 需要原生授权或答复，请打开该 Worker 对话处理。' })
         continue
       }
       if (pendingInput) { pendingInput = false; await this.report({ type: 'assignment.input_cleared', runtimeAssignmentId: id }) }
+      if (signal.aborted) return
       if (!state.running && !state.queue?.length) {
-        this.workers.delete(id)
-        await this.report({ type: 'assignment.report', runtimeAssignmentId: id, state: 'waiting', summary: 'Worker 已停止输出，但没有提交完成报告。请检查结果后决定是否恢复。' })
+        try {
+          await this.report({ type: 'assignment.report', runtimeAssignmentId: id, state: 'waiting',
+            summary: `Worker「${worker.workItem.objective.slice(0, 160)}」已停止但未提交结果。请打开 Worker 对话检查已有产出，再决定是否恢复。` })
+        } finally {
+          this.finish(id)
+        }
         return
       }
     }

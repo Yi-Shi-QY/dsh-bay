@@ -83,6 +83,15 @@ it('shows a native permission request with an entry to its Worker conversation',
   expect(openWorker).toHaveBeenCalledWith('worker-a')
 })
 
+it('labels tasks awaiting operator confirmation', () => {
+  renderTasks({
+    ...emptySnapshot,
+    workItems: [{ workItemId: 'task-a', workbenchId: 'wb', areaId: 'area-a', objective: 'Review the output',
+      inputs: [], successCriteria: [], status: 'needs_input', createdAt: 1, updatedAt: 1 }],
+  })
+  expect(screen.getByText('待确认')).toBeTruthy()
+})
+
 it('keeps multiple attention requests visible and routes a reply to the chosen request', async () => {
   const instance = renderTasks({
     ...emptySnapshot,

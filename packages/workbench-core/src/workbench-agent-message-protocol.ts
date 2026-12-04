@@ -17,7 +17,7 @@ export interface WorkerToBayReportV1 {
   schemaVersion: 1
   workItemId: string
   assignmentId: string
-  state: 'progress' | 'waiting' | 'ready' | 'blocked' | 'failed'
+  state: 'progress' | 'waiting' | 'needs_input' | 'ready' | 'blocked' | 'failed'
   summary: string
   question?: string
 }

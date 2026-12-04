@@ -1678,7 +1678,7 @@ export const workbenchUiMessages = {
   'task.status.queued': ["排队中","Queued"],
   'task.status.running': ["执行中","Running"],
   'task.status.waiting': ["等待中","Waiting"],
-  'task.status.needs_input': ["待处理","Needs input"],
+  'task.status.needs_input': ["待确认","Needs confirmation"],
   'task.status.ready': ["待验收","Ready for review"],
   'task.status.blocked': ["受阻","Blocked"],
   'task.status.failed': ["失败","Failed"],
