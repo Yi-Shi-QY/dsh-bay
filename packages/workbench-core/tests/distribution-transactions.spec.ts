@@ -1,7 +1,7 @@
 import {it,expect} from 'vitest'
 import {mkdtemp,writeFile,readFile,rm,cp,mkdir} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join,dirname} from 'node:path'
+import {join} from 'node:path'
 import {existsSync} from 'node:fs'
 import {generateKeyPairSync,sign} from 'node:crypto'
 import {prepareDistributionArtifact} from '../src/host-distribution-artifacts.ts'
@@ -9,6 +9,7 @@ import {createHostDistributionService} from '../src/host-distribution-service.ts
 import {buildWorkbenchPackageV4,publisherKeyIdV4} from '../src/foundation/workbench-package-v4.ts'
 import {projectLayoutPackage} from '../src/foundation/workbench-layout-package.ts'
 import {settingsFixture} from './settings-fixtures.ts'
+import {testPnpm} from './pnpm-fixture.ts'
 import {workbenchExtensionContractFingerprint} from '../src/workbench-extension-access.ts'
 
 it('resumes multi-plugin installation, reuses exact plugins, honors CAS, and cancels only owned assets',async()=>{
@@ -35,7 +36,8 @@ it('resumes multi-plugin installation, reuses exact plugins, honors CAS, and can
       listPlugins:async()=>dependencies.map(d=>({moduleName:d.packageName,entryId:d.moduleId,enabled:activeBundles.includes(d.packageName),fiberPhase:activeBundles.includes(d.packageName)?'active':'pending'})),
       setBundleEnabled:async()=>{throw Error('Use identity-checked native manifest operation')},
     }
-    const options={profile:{name:'acceptance',dir:profileDir,cwd:profileDir,home:root,installAnchor:profileDir,packageManager:{command:process.execPath,args:[join(dirname(process.execPath),'node_modules/corepack/dist/pnpm.js')]}} as any,native,resolve:(name:string)=>existsSync(join(profileDir,'node_modules',name))?join(profileDir,'node_modules',name):undefined,peerAvailable:(n:string,v:string)=>(n==='react'&&v==='18.3.1')||(n==='@deepseek-ai/dsh-client-ui-slots'&&v==='0.2.2-rc.2'),settings:{describe:()=>[{ns:'workbench-layout',value,revision}],mutate:async(_ns:any,ops:any[],expected:any)=>{if(conflict||expected!==revision)throw Error('CAS conflict');value=ops[0].value;revision++;writes++}} as any}
+    const profile = { name: 'acceptance', dir: profileDir, cwd: profileDir, home: root, installAnchor: profileDir, packageManager: testPnpm() }
+    const options={profile:profile as any,native,resolve:(name:string)=>existsSync(join(profileDir,'node_modules',name))?join(profileDir,'node_modules',name):undefined,peerAvailable:(n:string,v:string)=>(n==='react'&&v==='18.3.1')||(n==='@deepseek-ai/dsh-client-ui-slots'&&v==='0.2.2-rc.2'),settings:{describe:()=>[{ns:'workbench-layout',value,revision}],mutate:async(_ns:any,ops:any[],expected:any)=>{if(conflict||expected!==revision)throw Error('CAS conflict');value=ops[0].value;revision++;writes++}} as any}
     let service=createHostDistributionService(options)
     const inspected=await service.inspect(bytes),installed=await service.consent(inspected.transactionId,inspected.archiveSha256)
     expect(installed.state).toBe('restart-required');expect(installed.installed).toHaveLength(2);expect(writes).toBe(0)

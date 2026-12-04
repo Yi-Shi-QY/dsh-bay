@@ -1,10 +1,11 @@
 import {it,expect} from 'vitest'
 import {mkdtemp,writeFile,readFile,rm,access} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join,dirname} from 'node:path'
+import {join} from 'node:path'
 import {existsSync} from 'node:fs'
 import {prepareDistributionArtifact} from '../src/host-distribution-artifacts.ts'
 import {createDistributionInstaller} from '../src/host-distribution-installer.ts'
+import {testPnpm} from './pnpm-fixture.ts'
 
 it('installs a private self-contained tarball with the real native pnpm operation in a clean offline Profile',async()=>{
   const root=await mkdtemp(join(tmpdir(),'wb172-native-'))
@@ -16,8 +17,8 @@ it('installs a private self-contained tarball with the real native pnpm operatio
     const packageRoot=join(root,'node_modules',prepared.dependency.packageName)
     let conflicting=false
     const native={listBundles:async()=>existsSync(join(packageRoot,'package.json'))?[{name:prepared.dependency.packageName,version:prepared.dependency.version,installed:true,enabled:false}]:[],listPlugins:async()=>conflicting?[{moduleName:'@local/unrelated',entryId:prepared.dependency.bundleEntries[0]!.entryId,enabled:true,fiberPhase:'active'}]:[],setBundleEnabled:async()=>({application:'applied'})}
-    const corepack=join(dirname(process.execPath),'node_modules/corepack/dist/pnpm.js')
-    const installer=createDistributionInstaller({native,resolve:()=>existsSync(packageRoot)?packageRoot:undefined,profile:{name:'acceptance',dir:root,cwd:root,home:root,installAnchor:root,packageManager:{command:process.execPath,args:[corepack]}} as never})
+    const profile = { name: 'acceptance', dir: root, cwd: root, home: root, installAnchor: root, packageManager: testPnpm() }
+    const installer = createDistributionInstaller({ native, resolve: () => existsSync(packageRoot) ? packageRoot : undefined, profile: profile as never })
     let mutations=0
     conflicting=true
     await expect(installer.install(prepared.dependency,artifact,async()=>{mutations++})).rejects.toThrow('入口与已有插件冲突')
