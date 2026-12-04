@@ -214,6 +214,16 @@
   min-height: 0;
 }
 
+/* Bay Agent tab: left sidebar + right conversation */
+.agentSidebar {
+  flex: 0 0 240px;
+  min-width: 200px;
+  max-width: 320px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
 .empty {
   height: 100%;
   display: flex;
