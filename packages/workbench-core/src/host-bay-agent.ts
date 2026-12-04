@@ -45,12 +45,11 @@ import type { HostAgentAssemblyStore } from './host-agent-assembly.ts'
 import { mountScopedAgentKitTools } from './host-agent-kit-binder.ts'
 import { agentKitToolName } from './host-agent-kit.ts'
 import { createWorkbenchBayAgentTools, patchBayAgentContext } from './workbench-bay-agent-tools.ts'
-import type { AgentKitCallContextV1 } from './agent-kit-contract.ts'
+import { AGENT_KIT_SERVICE, type AgentKitCallContextV1, type AgentKitToolV1 } from './agent-kit-contract.ts'
 import type { HostWorkbenchAccess } from './host-workbench-access.ts'
 import { areaContextOf } from './foundation/workbench-context.ts'
 import { assertWorkerToolLease, createWorkbenchWorkerTools, WorkerToolAccessError } from './workbench-worker-tools.ts'
 import { installBayAgentToolRoutes } from './host-bay-agent-tool-route.ts'
-import type { AgentKitToolV1 } from './agent-kit-contract.ts'
 
 declare module '@deepseek-ai/dsh-llm' { interface MessageSourceMap { 'bay-agent': { kind: 'bay-agent'; form: 'relay'; principal?: { kind: 'bay-workbench'; actor: 'lan-guest' | 'browser-owner'; accessId: string; workbenchId: string; participantId?: string; collaborationId?: string; displayName?: string; inheritedAccessIds?: readonly string[] } } } }
 
@@ -178,7 +177,8 @@ export class BayAgentHost {
       return { target: { sessionId, ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}) } }
     } })
     this.bayTools = createWorkbenchBayAgentTools({ plane: this.plane, memory: this.memory,
-      controller: id => this.controller(id), createWork: (id, args) => this.createWork(id, args) })
+      controller: id => this.controller(id), createWork: (id, args) => this.createWork(id, args),
+      kit: ctx.get(AGENT_KIT_SERVICE, false) ?? undefined })
     this.worker = new NativeBayWorkerRuntime({ sessions, plane: this.plane, decorate: async (sessionId, item, assignment) => {
       const resolved = await sessions.resolveAgent(sessionId as never)
       if ('error' in resolved) throw resolved.error

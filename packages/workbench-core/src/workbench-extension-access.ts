@@ -81,6 +81,11 @@ export interface WorkbenchExtensionAccessRowV1 {
   /** Structured identity evidence shown by diagnostics/settings when DSH mapping fails. */
   readonly providerDiagnostic?: WorkbenchExtensionProviderDiagnosticV1
   readonly detail: string
+  /**
+   * Tools provided by this extension, with their capability tags.
+   * Populated when the extension registers AgentKit tools.
+   */
+  readonly tools?: readonly { readonly name: string; readonly capabilities: readonly string[] }[]
 }
 
 export function workbenchExtensionUnavailableCopyV1(row: WorkbenchExtensionAccessRowV1): {

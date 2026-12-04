@@ -14,6 +14,12 @@ type ToolDependencies = {
   createWork(id: string, args: Record<string, unknown>): Promise<unknown>
   /** Optional: returns the current extension access snapshot for the active Workbench. */
   extensionAccess?: () => WorkbenchExtensionAccessSnapshotV1
+  /**
+   * Optional: AgentKit registry for reading extension tool capabilities.
+   * Type is `unknown` to avoid importing host-only HostAgentKit in client build.
+   * Runtime: must be HostAgentKit with `inventory()` and `tool(id)` methods.
+   */
+  kit?: unknown
 }
 
 const text = { type: 'string', minLength: 1 }
@@ -180,9 +186,21 @@ export function createWorkbenchBayAgentTools(deps: ToolDependencies): readonly A
     tool('list_available_extensions', 'read', 'List inner-page extensions installed in this Workbench with their AgentKit module IDs and availability status.', {}, [], () => {
       const access = deps.extensionAccess?.()
       if (!access) return { status: 'unavailable' as const, extensions: [] }
+      const kit = deps.kit as { inventory(): { tools: readonly { id: string }[] }; tool(id: string): { capabilities?: readonly string[] } | undefined } | undefined
       return {
         status: access.status,
-        extensions: access.extensions.map(({ moduleId, label, editorIds, allowed, availability }) => ({ moduleId, label, editorIds, allowed, availability })),
+        extensions: access.extensions.map(({ moduleId, label, editorIds, allowed, availability }) => {
+          const tools = kit === undefined ? [] : kit.inventory().tools
+            .filter(tool => tool.id.startsWith(moduleId + '.'))
+            .map(tool => {
+              const fullTool = kit.tool(tool.id)
+              return {
+                name: tool.id,
+                capabilities: fullTool?.capabilities ?? [],
+              }
+            })
+          return { moduleId, label, editorIds, allowed, availability, tools }
+        }),
       }
     }),
   ]

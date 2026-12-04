@@ -15,6 +15,19 @@ export const AGENT_KIT_MODULE_PATTERN = /^workbench\.[a-z0-9][a-z0-9.-]*$/u
 export type AgentKitToolEffectV1 = 'read' | 'write' | 'external'
 export type AgentKitCapabilityKindV1 = 'tool' | 'skill'
 
+/**
+ * Semantic capability tags that tools can declare to help agents match tasks to tools.
+ * Extensions register tools with these tags; Bay Agent uses them to select the right
+ * Agent mode for a given task.
+ */
+export type AgentKitToolCapabilityTagV1 =
+  | 'file-access'        // File read/write, project browsing, code search
+  | 'web-search'         // Web search, content fetching, URL scraping
+  | 'data-query'         // Database queries, API calls, structured data retrieval
+  | 'code-execution'     // Code execution, REPL, sandboxed runtime
+  | 'external-service'   // External service integration (Slack, GitHub, CI/CD...)
+  | 'user-interaction'   // Requires real-time user interaction (OAuth, approval prompts...)
+
 export interface AgentKitCapabilityV1 {
   readonly id: string
   readonly kind: AgentKitCapabilityKindV1
@@ -45,6 +58,11 @@ export interface AgentKitToolV1 {
   readonly input: Record<string, unknown>
   /** AgentKit extension capabilities are currently restricted to desktop and browser-owner sessions. */
   readonly effect: AgentKitToolEffectV1
+  /**
+   * Semantic capability tags help Bay Agent match tasks to tools.
+   * Optional for backward compatibility; strongly recommended for new tools.
+   */
+  readonly capabilities?: readonly AgentKitToolCapabilityTagV1[]
   execute(args: unknown, context: AgentKitCallContextV1): Promise<unknown>
 }
 
