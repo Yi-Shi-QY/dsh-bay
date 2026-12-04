@@ -94,6 +94,53 @@ it('registers exactly ten Main-only tools and enforces context CAS through the s
   await expect(create.execute({ ...draftInput, objective: 'Changed objective' }, execution)).rejects.toThrow('different content')
 })
 
+it('creates one project to-do per request and only dispatches when explicitly requested', async () => {
+  const fixture = setup()
+  const directory = new HostWorkbenchDirectory(join(fixture.profile, 'directory'), { create: async (folder: string) => ({ id: folder }) } as never)
+  const workbenchId = 'a', areaId = 'area-a'
+  const record = { ...fixture.value.workbenches.a!, document: migrateDocumentV2ToV3({ version: 2, root: group(areaId), activeGroupId: areaId }) }
+  await directory.create({ requestId: 'intake-project', parentPath: fixture.profile, folderName: 'workbench', record })
+  await directory.bindArea({ workbenchId, areaId, relativePath: 'research', createDirectory: true, expectedRevision: directory.getSnapshot().revision })
+  const host = fixture.create(fixture.ctx, directory)
+  const projectId = host.plane.inspect(workbenchId).areas.find(area => area.areaId === areaId)!.project!.projectId!
+  const context = host.plane.inspect(workbenchId).context
+  await host.plane.patchContext({ scope: 'workbench', workbenchId, writer: 'human', section: 'human',
+    expectedRevision: context.revision, patch: { preferences: ['maxConcurrentWorkers:1'] } })
+  let generations = 0
+  fixture.stream.mockImplementation(async function* (request) {
+    const planning = request.system.includes('preparing one project task')
+    if (planning) {
+      generations++
+      expect(JSON.stringify(request.messages)).toContain('Compare quotes')
+      expect(JSON.stringify(request.messages)).toContain('creator')
+    }
+    yield { type: 'text-delta', index: 0, text: planning
+      ? JSON.stringify({ objective: 'Build a quote comparison', agentPreset: 'creator', successCriteria: ['Include prices and delivery times'] })
+      : 'Scheduling complete.' }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })
+  const input = { projectId, areaId, description: 'Compare quotes', requestId: 'one', start: false }
+  const action = (args: typeof input) => host.request({ workbenchId, action: 'create-project-task', input: args })
+  await expect(action({ ...input, projectId: 'another-project' })).rejects.toThrow('区域已变更')
+  expect(generations).toBe(0)
+  const [first, retry] = await Promise.all([action(input), action(input)])
+  expect(first.value).toEqual(retry.value)
+  expect(first.value).toMatchObject({ item: { projectId, status: 'proposed', agentPreset: 'creator',
+    manualStart: true, inputs: [input.description], successCriteria: ['Include prices and delivery times'] } })
+  expect(first.snapshot.assignments).toHaveLength(0)
+  const replay = await action(input)
+  expect(replay.value).toEqual(first.value)
+  expect(generations).toBe(1)
+  await expect(action({ ...input, start: true })).rejects.toThrow('其他内容')
+
+  const running = await action({ ...input, requestId: 'two', start: true })
+  expect(running.value).toMatchObject({ item: { status: 'running', agentPreset: 'creator' } })
+  const queued = await action({ ...input, requestId: 'three', start: true })
+  expect(queued.value).toMatchObject({ item: { status: 'queued', agentPreset: 'creator' } })
+  expect(queued.snapshot.assignments).toHaveLength(1)
+  expect(queued.snapshot.workItems.map(item => item.status)).toEqual(['proposed', 'running', 'queued'])
+})
+
 it('routes only the tools of the authenticated Workbench session and denies stale Worker leases', async () => {
   const fixture = setup()
   const directory = new HostWorkbenchDirectory(join(fixture.profile, 'directory'), { create: async (folder: string) => ({ id: folder }) } as never)

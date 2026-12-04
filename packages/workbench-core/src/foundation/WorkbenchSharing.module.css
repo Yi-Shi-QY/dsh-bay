@@ -30,15 +30,15 @@
 .notice strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .notice p { font-size: 12px; line-height: 1.7; color: var(--dsw-alias-label-secondary, #69707b); }
 .noticeList, .dependencyList { display: grid; gap: 8px; margin: 4px 0 0; padding: 0; list-style: none; }
-.noticeList li, .dependencyList li { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; line-height: 1.6; color: var(--dsw-alias-state-warning-primary, #a96d00); overflow-wrap: anywhere; }
+.noticeList li, .dependencyList li { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; line-height: 1.6; color: var(--bay-status-warning); overflow-wrap: anywhere; }
 .noticeList svg, .dependencyList svg { flex: none; margin-top: 2px; }
 .notice strong { display: flex; align-items: center; gap: 6px; }
 .notice strong svg { flex: none; color: var(--dsw-alias-state-success-primary, #419b75); }
 .filePath { font-family: var(--dsw-alias-font-mono, ui-monospace, 'SFMono-Regular', Consolas, monospace); font-size: 11.5px !important; color: var(--dsw-alias-label-primary, #1f2329) !important; overflow-wrap: anywhere; user-select: text; }
 .noticeActions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
 .noticeActions > button { gap: 6px; min-height: 32px; padding: 0 12px; border-radius: 8px; font-size: 12px; }
-.blocker { display: grid; gap: 10px; padding: 14px 16px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary, #a96d00) 28%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #a96d00) 6%, var(--dsw-alias-bg-layer-1, #fff)); }
-.blocker > strong { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--dsw-alias-state-warning-primary, #a96d00); }
+.blocker { display: grid; gap: 10px; padding: 14px 16px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--bay-status-warning) 28%, transparent); background: color-mix(in srgb, var(--bay-status-warning) 6%, var(--dsw-alias-bg-layer-1, #fff)); }
+.blocker > strong { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--bay-status-warning); }
 .blocker > strong svg { flex: none; }
 .blocker > p { font-size: 12px; line-height: 1.7; color: var(--dsw-alias-label-secondary, #69707b); }
 .problemList { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }

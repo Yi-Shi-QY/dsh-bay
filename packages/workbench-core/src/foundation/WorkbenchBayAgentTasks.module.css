@@ -43,7 +43,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  background: color-mix(in srgb, #bb8a00 6%, transparent);
+  background: color-mix(in srgb, var(--bay-status-warning) 6%, transparent);
 }
 .attentionItem {
   display: flex;
@@ -80,7 +80,7 @@
 .taskRow[data-status='ready'] .taskIcon { color: var(--dsw-alias-label-accent, #4a7a4a); }
 .taskRow[data-status='needs_input'] .taskIcon,
 .taskRow[data-status='blocked'] .taskIcon,
-.taskRow[data-status='failed'] .taskIcon { color: var(--dsw-alias-label-warning, #8a6500); }
+.taskRow[data-status='failed'] .taskIcon { color: var(--bay-status-warning); }
 .taskRow[data-status='completed'] { opacity: .5; }
 
 .taskIcon {

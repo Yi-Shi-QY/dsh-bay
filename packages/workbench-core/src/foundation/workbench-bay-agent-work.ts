@@ -25,6 +25,7 @@ export interface BayAgentWorkItemV1 {
   successCriteria: readonly string[]
   priority?: BayAgentWorkItemPriority
   dependsOn?: readonly string[]
+  manualStart?: true
   status: BayAgentWorkItemStatusV1
   currentAssignmentId?: string
   createdAt: number
@@ -304,7 +305,21 @@ export interface CreateBayAgentWorkItemInput {
   priority?: BayAgentWorkItemPriority
   dependsOn?: readonly string[]
   start?: boolean
+  manualStart?: true
   requestId?: string
+}
+
+export interface CreateProjectTaskInput {
+  projectId: string
+  areaId: string
+  description: string
+  requestId: string
+  start: boolean
+}
+
+export interface CreateProjectTaskResult {
+  item: BayAgentWorkItemV1
+  startError?: string
 }
 
 export type BayAgentDispatchConstraint =
@@ -332,6 +347,7 @@ export interface BayAgentControllerV1 {
   getSnapshot(): BayAgentControllerSnapshotV1
   subscribe(listener: () => void): () => void
   createWorkItem(input: CreateBayAgentWorkItemInput): Promise<BayAgentWorkItemV1>
+  createProjectTask?(workbenchId: string, input: CreateProjectTaskInput): Promise<CreateProjectTaskResult>
   startWorkItem(workItemId: string): Promise<BayAgentAssignmentV1>
   retryWorkItem(workItemId: string): Promise<void>
   recoverWorkItem(workItemId: string): Promise<void>
@@ -560,13 +576,14 @@ export class BayAgentController implements BayAgentControllerV1 {
       ...(input.agentPreset ? { agentPreset: input.agentPreset } : {}), ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
       ...(input.scope?.trim() ? { scope: input.scope.trim() } : {}), inputs: [...(input.inputs ?? [])], successCriteria: [...(input.successCriteria ?? [])],
       ...(input.priority === undefined ? {} : { priority: input.priority }), ...(dependsOn === undefined ? {} : { dependsOn }),
+      ...(input.manualStart ? { manualStart: true } : {}),
       status: input.start && this.options.canQueueStart?.() !== false ? 'queued' : 'proposed', createdAt: at, updatedAt: at }
     if (dependsOn?.includes(item.workItemId)) throw new Error('Work Item cannot depend on itself')
     const previous = input.requestId === undefined ? undefined : this.workItems.get(item.workItemId)
     if (previous) {
       await this.saves.get(workbenchId)
       const content = (row: BayAgentWorkItemV1) => [row.workbenchId, row.areaId, row.projectId, row.objective, row.agentPreset,
-        row.workspaceId, row.scope, row.inputs, row.successCriteria, row.priority ?? 'normal', row.dependsOn ?? []]
+        row.workspaceId, row.scope, row.inputs, row.successCriteria, row.priority ?? 'normal', row.dependsOn ?? [], row.manualStart]
       if (JSON.stringify(content(previous)) !== JSON.stringify(content(item))) throw new Error('Duplicate Work Item request has different content')
       return structuredClone(this.requireWorkItem(item.workItemId))
     }

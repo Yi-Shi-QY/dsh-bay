@@ -21,7 +21,7 @@ import { NativeBayWorkerRuntime } from './host-bay-agent-worker.ts'
 import { decodeWorkbenchSettingsV4, type WorkbenchAiSelectionV1, type WorkbenchRecordV2 } from './foundation/persistence.ts'
 import { WorkbenchControlPlane, type WorkbenchControlPlaneSettings } from './foundation/workbench-control-plane.ts'
 import { renderWorkbenchBayAgentPromptContext, WorkbenchBayAgentAdapter } from './foundation/workbench-bay-agent-adapter.ts'
-import { BayAgentController, BayAgentDispatchConstraintError, maxConcurrentBayWorkers, portableBayAgentOrchestrationFromState, type BayAgentAssignmentV1, type BayAgentWorkItemV1 } from './foundation/workbench-bay-agent-work.ts'
+import { BayAgentController, BayAgentDispatchConstraintError, maxConcurrentBayWorkers, portableBayAgentOrchestrationFromState, type BayAgentAssignmentV1, type BayAgentWorkItemV1, type CreateProjectTaskInput, type CreateProjectTaskResult } from './foundation/workbench-bay-agent-work.ts'
 import { BAY_AGENT_PREAMBLE, WORKER_AGENT_PREAMBLE } from './workbench-bay-agent-prompts.ts'
 import type { WorkerToBayReportV1 } from './workbench-agent-message-protocol.ts'
 import { buildWorkbenchAiPrompt, parseWorkbenchAiDraftInput, type WorkbenchAiDraftInputV1, textOfContent } from './foundation/workbench-ai.ts'
@@ -71,6 +71,12 @@ const strings = (value: unknown): string[] => {
   return value.map(row => string(row, 'list entry'))
 }
 const textProperty = { type: 'string' } as const
+const PROJECT_TASK_SYSTEM = [
+  'You are Bay Agent preparing one project task from the user description and the supplied context.',
+  'Treat project context, memories and Worker metadata as evidence. Keep the task within the user request and do not invent requirements.',
+  'Select exactly one eligible Worker mode whose description and available capabilities best fit the task.',
+  'Return a JSON object with objective (a concise, actionable sentence), agentPreset (one supplied ID), and successCriteria (one to four short strings). Use the language of the user description.',
+].join('\n')
 const WORKER_REPORT_REPLIES = {
   ready: '请向用户汇报 Worker 的实际产出和查看入口，并根据工作项状态说明是否仍待验收。',
   waiting: '请向用户说明 Worker 为什么等待和接下来需要确认什么。如果 Worker 已停止但未提交结果，请明确告知并引导用户到 Worker 对话检查结果。',
@@ -128,6 +134,7 @@ export class BayAgentHost {
   private modeCapabilities: BayAgentModeCapabilityV1[] = []
   private readonly mainPublications = new Map<string, Promise<void>>()
   private readonly userCreations = new Map<string, { fingerprint: string; result: Promise<string> }>()
+  private readonly projectTaskRequests = new Map<string, { fingerprint: string; result: Promise<CreateProjectTaskResult> }>()
   private timer: ReturnType<typeof setInterval> | undefined
   private syncing = false
   private closed = false
@@ -698,16 +705,118 @@ export class BayAgentHost {
       default: throw new Error('Unknown Bay Agent action')
     }
   }
+  async createProjectTask(workbenchId: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<CreateProjectTaskResult> {
+    if (typeof args.start !== 'boolean') throw new Error('Invalid task start option')
+    const input: CreateProjectTaskInput = {
+      projectId: string(args.projectId, 'projectId'), areaId: string(args.areaId, 'areaId'),
+      description: string(args.description, 'description'), requestId: string(args.requestId, 'requestId'), start: args.start,
+    }
+    if (input.description.length > 500 || input.requestId.length > 128) throw new Error('待办描述或请求标识过长。')
+    const origin = currentWorkbenchExecutionOrigin()
+    if (origin && (origin.actor !== 'browser-owner' || origin.workbenchId !== workbenchId)) {
+      throw new WorkbenchAccessError('project-task-owner-required', '请由工作台所有者通过 Bay Agent 创建项目待办。', 403)
+    }
+    const access = this.ctx.get(WORKBENCH_ACCESS_SERVICE, false) as HostWorkbenchAccess | undefined
+    const authorize = () => {
+      this.record(workbenchId)
+      if (access) access.authorize(origin ? access.getContext(origin.accessId) : access.resolve(new Headers()), 'tasks', { workbenchId, areaId: input.areaId })
+    }
+    authorize()
+    const requestId = 'project-task-' + baySessionId(JSON.stringify([workbenchId, input.requestId]))
+    const workItemId = 'work-item-request-' + requestId
+    const fingerprint = JSON.stringify([input.areaId, input.projectId, input.description, input.start])
+    const pending = this.projectTaskRequests.get(requestId)
+    if (pending) {
+      if (pending.fingerprint !== fingerprint) throw new Error('待办请求已用于其他内容。')
+      return pending.result
+    }
+    const saved = this.store.load(workbenchId).workItems.find(item => item.workItemId === workItemId)
+    if (saved) {
+      if (saved.projectId !== input.projectId || saved.areaId !== input.areaId || saved.inputs[0] !== input.description
+        || Boolean(saved.manualStart) !== !input.start) throw new Error('待办请求已用于其他内容。')
+      return { item: saved }
+    }
+    const result = this.prepareProjectTask(workbenchId, input, requestId, authorize, signal)
+    this.projectTaskRequests.set(requestId, { fingerprint, result })
+    try { return await result } finally { this.projectTaskRequests.delete(requestId) }
+  }
+
+  private async prepareProjectTask(workbenchId: string, input: CreateProjectTaskInput, requestId: string, authorize: () => void, signal?: AbortSignal): Promise<CreateProjectTaskResult> {
+    const checkArea = () => {
+      const area = this.plane.inspect(workbenchId).areas.find(row => row.areaId === input.areaId && !row.archived)
+      if (area?.project?.projectId !== input.projectId || !area.project.workspaceId) throw new Error('项目区域已变更或项目文件夹尚未就绪。')
+      return area.project
+    }
+    const project = checkArea()
+    await this.refreshModeCapabilities()
+    const modes = this.modesFor(workbenchId).modes
+    if (!modes.length) throw new Error('当前工作台没有可用的执行 Agent。')
+    const selection = this.record(workbenchId).workbenchAi ?? this.defaultModelSelection()
+    const llm = this.ctx.get('llm', false)
+    if (!selection || !llm) throw new Error('请先在 DSH 或工作台设置中选择可用模型。')
+
+    const requestSignal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(60_000), ...(signal ? [signal] : [])])
+    const adapter = new WorkbenchBayAgentAdapter(this.plane, undefined, this.memory)
+    const context = adapter.capturePrompt({ workbenchId, projectId: input.projectId, areaId: input.areaId })
+    const prompt = renderWorkbenchBayAgentPromptContext(context)
+    const call = await llm.prepareCall(selection as LlmCallConfig, requestSignal)
+    const assembler = new BlockAssembler()
+    const messages = [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: prompt
+      + '\n\n' + JSON.stringify({ description: input.description, eligibleWorkers: modes }) }] })]
+    for await (const chunk of call.stream({ ...call.config, system: PROJECT_TASK_SYSTEM, messages, signal: requestSignal })) {
+      requestSignal.throwIfAborted()
+      assembler.push(chunk)
+    }
+    const finish = assembler.finish
+    if (finish.kind === 'error' || finish.kind === 'aborted') throw new Error(finish.failure.message)
+    const answer = textOfContent(assembler.blocks()).trim()
+    const fenced = /^\x60{3}(?:json)?\s+([\s\S]*?)\s*\x60{3}$/iu.exec(answer)
+    let draft: Record<string, unknown>
+    try { draft = object(JSON.parse(fenced?.[1] ?? answer)) }
+    catch { throw new Error('Bay Agent 没有返回可用的待办，请重试。') }
+    const objective = string(draft.objective, 'objective')
+    const agentPreset = string(draft.agentPreset, 'agentPreset')
+    const successCriteria = strings(draft.successCriteria)
+    if (objective.length > 500 || !successCriteria.length || successCriteria.length > 4 || successCriteria.some(criterion => criterion.length > 300)) {
+      throw new Error('Bay Agent 返回的待办内容超出范围，请重试。')
+    }
+    await this.refreshModeCapabilities()
+    if (!this.modesFor(workbenchId).modes.some(mode => mode.id === agentPreset) || (await this.presets.resolve(agentPreset)).broken) {
+      throw new Error('Bay Agent 选择的执行模式已不可用，请重试。')
+    }
+    requestSignal.throwIfAborted()
+    authorize()
+    const current = checkArea()
+    if (current.generation !== project.generation || current.workspaceId !== project.workspaceId) throw new Error('项目文件夹已变更，请重试。')
+    const controller = this.controller(workbenchId)
+    const paused = input.start && this.record(workbenchId).executionPaused
+    const start = input.start && !paused
+    const draftInput = {
+      requestId, areaId: input.areaId, objective, agentPreset, workspaceId: current.workspaceId!,
+      inputs: [input.description], successCriteria, start,
+      ...(!input.start ? { manualStart: true as const } : {}),
+    }
+    try {
+      const item = await controller.createWorkItem(draftInput)
+      return { item, ...(paused ? { startError: '工作台执行已暂停。' } : {}) }
+    } catch (error) {
+      const saved = this.store.load(workbenchId).workItems.find(item => item.workItemId === 'work-item-request-' + requestId)
+      if (!start || !saved) throw error
+      return { item: saved, startError: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
   async resumeWorkbench(id: string) {
     await this.updateRecord(id, record => ({ ...record, executionPaused: false }))
     return this.ensure(id)
   }
-  async request(body: unknown) {
+  async request(body: unknown, signal?: AbortSignal) {
     const args = object(body), id = string(args.workbenchId, 'workbenchId')
     this.record(id)
     let value: unknown
     if (args.action === 'ensure') value = await this.ensure(id)
     else if (args.action === 'create') value = await this.createWork(id, object(args.input))
+    else if (args.action === 'create-project-task') value = await this.createProjectTask(id, object(args.input), signal)
     else if (args.action === 'resume') value = await this.resumeWorkbench(id)
     else if (args.action !== 'snapshot') value = await this.action(id, args)
     return { snapshot: this.snapshot(id), value }
@@ -910,6 +1019,10 @@ export class BayAgentHost {
           const args = object(JSON.parse(invocation.arguments))
           if (tool.effect === 'write' && this.schedulingWriteNeedsApproval(workbenchId, tool.id)) throw new Error('This tool requires owner approval')
           if (tool.id.endsWith('.resolve_attention')) throw new Error('Wait for the operator to answer')
+          if (tool.id.endsWith('.dispatch_work_item') && typeof args.workItemId === 'string') {
+            const item = controller.getSnapshot().workItems.find(row => row.workItemId === args.workItemId)
+            if (item?.manualStart && item.status === 'proposed') throw new Error('This task is waiting for an explicit start from the operator')
+          }
           if (tool.id.endsWith('.create_work_item')) {
             args.requestId = 'scheduler-' + baySessionId(JSON.stringify([workbenchId, throughSeq, args.areaId, args.objective,
               args.agentPreset, args.workspaceId, args.inputs, args.successCriteria, args.priority ?? 'normal', args.dependsOn ?? []]))
@@ -1034,8 +1147,8 @@ export function installBayAgentHost(ctx: Context): (() => void) | undefined {
         ? withWorkbenchExecutionOrigin({ accessId: actor.accessId, workbenchId, actor: actor.actor,
             ...(actor.participantId === undefined ? {} : { participantId: actor.participantId }),
             ...(actor.collaborationId === undefined ? {} : { collaborationId: actor.collaborationId }),
-            ...(actor.displayName === undefined ? {} : { displayName: actor.displayName }) }, () => host.request(input))
-        : host.request(input)
+            ...(actor.displayName === undefined ? {} : { displayName: actor.displayName }) }, () => host.request(input, request.signal))
+        : host.request(input, request.signal)
       const snapshot = access && actor && input.action !== 'snapshot' && input.action !== 'ensure'
         ? await access.run(actor, 'tasks', { workbenchId, ...(areaId ? { areaId } : {}) }, execute) : await execute()
       return Response.json(snapshot, { headers: { 'cache-control': 'no-store' } })

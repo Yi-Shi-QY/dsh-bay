@@ -1,0 +1,4 @@
+:root {
+  --bay-status-warning: light-dark(#a64e00, #ffb064);
+  --bay-status-warning-background: color-mix(in srgb, var(--bay-status-warning) 12%, transparent);
+}

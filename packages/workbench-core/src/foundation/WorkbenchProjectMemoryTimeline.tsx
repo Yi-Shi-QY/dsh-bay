@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { WorkbenchMemoryEntry } from '../workbench-memory-contract.ts'
-import { useWorkbenchLocale } from './workbench-locale.ts'
+import { useWorkbenchLocale, workbenchIntlLocale } from './workbench-locale.ts'
 import css from './WorkbenchProjectMemoryTimeline.module.css'
+import surface from './WorkbenchProjectSurface.module.css'
 
 type TimelineGroup = {
   label: string
@@ -51,35 +52,38 @@ function VerificationIcon({ status }: { status: 'verified' | 'candidate' | 'need
   </svg>
 }
 
-function TimelineItem({ entry, expanded, onToggle, isLast }: {
+function TimelineItem({ entry, expanded, onToggle, isLast, onOpen }: {
   entry: WorkbenchMemoryEntry
   expanded: boolean
   onToggle: () => void
   isLast: boolean
+  onOpen?: (() => void) | undefined
 }) {
-  const { t } = useWorkbenchLocale()
+  const { t, language } = useWorkbenchLocale()
   const statusLabel = entry.verification === 'verified' ? t('memory.verified')
     : entry.verification === 'candidate' ? t('memory.pendingVerification')
     : t('memory.needsVerification')
 
-  const timestamp = new Date(entry.updatedAt).toLocaleString('zh-CN', {
-    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
-  })
+  const date = new Date(entry.updatedAt)
+  const locale = workbenchIntlLocale(language)
 
   return <div className={css.timelineItem} data-last={isLast}>
       <div className={css.timelineDot} data-status={entry.verification}>
         <VerificationIcon status={entry.verification} />
       </div>
       <div className={css.timelineContent} data-expanded={expanded}>
-        <div className={css.timelineHeader}>
-          <time className={css.timestamp}>{timestamp}</time>
-        </div>
         <div className={css.memoryCard} onClick={onToggle}>
-          <h4 className={css.memoryTitle}>{entry.title}</h4>
+          <h4 className={css.memoryTitle} title={entry.title}>{onOpen
+            ? <button type="button" className={css.memoryTitleButton} onClick={event => { event.stopPropagation(); onOpen() }}>{entry.title}</button>
+            : entry.title}</h4>
           <p className={css.memoryMeta}>
-            <span className={css.memorySource}>{entry.source.description}</span>
+            <span className={css.memorySource} title={entry.source.description}>{entry.source.description}</span>
             <span className={css.separator}>·</span>
-            <span className={css.memoryStatus}>{statusLabel}</span>
+            <span className={css.memoryStatus} data-verification={entry.verification}>{statusLabel}</span>
+            <span className={css.separator} aria-hidden="true">·</span>
+            <time className={css.timestamp} dateTime={date.toISOString()} title={date.toLocaleString(locale)}>
+              {date.toLocaleDateString(locale, { month: 'short', day: 'numeric' })}
+            </time>
           </p>
           {entry.summary && <p className={css.memorySummary}>{entry.summary}</p>}
           <button type="button" className={css.expandBtn} onClick={e => { e.stopPropagation(); onToggle() }}>
@@ -90,10 +94,11 @@ function TimelineItem({ entry, expanded, onToggle, isLast }: {
     </div>
 }
 
-export function WorkbenchProjectMemoryTimeline({ entries, maxVisible = 5, onViewAll }: {
+export function WorkbenchProjectMemoryTimeline({ entries, maxVisible = 5, onViewAll, onOpenEntry }: {
   entries: WorkbenchMemoryEntry[]
   maxVisible?: number
   onViewAll: () => void
+  onOpenEntry?: (id: string) => void
 }) {
   const { t } = useWorkbenchLocale()
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
@@ -138,11 +143,12 @@ export function WorkbenchProjectMemoryTimeline({ entries, maxVisible = 5, onView
           entry={entry}
           expanded={expandedIds.has(entry.id)}
           onToggle={() => toggleExpand(entry.id)}
+          onOpen={onOpenEntry ? () => onOpenEntry(entry.id) : undefined}
           isLast={index === displayEntries.length - 1 && !hasHidden && !hasMore}
         />)}
       </div>
     })}
-    {hasMore && <button type="button" className={css.viewAllBtn} onClick={onViewAll}>
+    {hasMore && <button type="button" className={`${surface.button} ${css.viewAllBtn}`} onClick={onViewAll}>
       {t('memory.viewAll' as never, { count: entries.length })}
     </button>}
   </div>

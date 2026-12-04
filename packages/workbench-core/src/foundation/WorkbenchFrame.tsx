@@ -5835,6 +5835,10 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
     setMenu(undefined)
   }
 
+  const projectConversationStart = project?.workspaceId
+    ? editors.find(editor => editor.id === 'workbench.conversation.start' && editor.scope === 'root')
+    : undefined
+
   const openNativeTab = (
     kind: string,
     options?: Record<string, unknown>,
@@ -6681,8 +6685,9 @@ function AreaView(props: LayoutViewProps & { group: GroupNode }) {
         </div>
       </header>
       <div ref={bodyRef} id={`workbench-area-body-${group.id}`} className={css.body} data-workbench-body>
-        {project && props.directory && (active === undefined || projectOverviewOpen) ? <WorkbenchProjectOverview project={project} directory={props.directory} workbenchId={workbenchId} tasks={props.bayAgentSnapshot} controller={props.bayAgentController} writable={props.layoutActionsEnabled} onEditBackground={editAreaBackground ? () => editAreaBackground(group.id) : undefined}
+        {project && props.directory && (active === undefined || projectOverviewOpen) ? <WorkbenchProjectOverview key={`${workbenchId}:${project.projectId}`} project={project} directory={props.directory} workbenchId={workbenchId} areaId={group.id} tasks={props.bayAgentSnapshot} controller={props.bayAgentController} writable={props.layoutActionsEnabled} onEditBackground={editAreaBackground ? () => editAreaBackground(group.id) : undefined}
           onAddPage={() => { setProjectOverviewOpen(false); editorMenuAnchorRef.current = emptyEditorTriggerRef.current ?? areaMenuTriggerRef.current; setEditorMenuMode('add'); setMenu('editor') }}
+          onNewConversation={projectConversationStart ? () => { addEditor(projectConversationStart); setProjectOverviewOpen(false) } : undefined}
           onOpenSession={session => { const binding = { sessionId: session.sessionId!, ...(project.workspaceId ? { workspaceId: project.workspaceId } : {}) }; const existing = group.tabs.find(tab => tab.binding?.sessionId === binding.sessionId && tab.editorId === 'workbench.conversation'); if (existing) commit({ type: 'activate', groupId: group.id, tabId: existing.id }); else commit({ type: 'add-tab', groupId: group.id, tab: createSessionTab(nextId('tab'), 'workbench.conversation', binding, sessionRows[binding.sessionId]?.displayTitle ?? session.title) }); setProjectOverviewOpen(false) }} /> : active === undefined ? (
           <WorkbenchEmptyArea editors={selectableEditors} context={{ hasWorkspace, hasSession }} onSelect={addEditor} triggerRef={emptyEditorTriggerRef} expanded={menu === 'editor'}
             onSetProject={editAreaProject === undefined ? undefined : () => editAreaProject(group.id)}

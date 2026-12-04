@@ -1,0 +1,49 @@
+@import './WorkbenchStatus.module.css';
+
+.surface {
+  --project-paper: var(--dsw-alias-bg-layer-2, light-dark(#fff, #191b20));
+  --project-subtle: color-mix(in srgb, var(--project-paper) 97%, var(--project-ink));
+  --project-ink: var(--dsw-alias-label-primary, light-dark(#20252d, #edf0f5));
+  --project-muted: var(--dsw-alias-label-secondary, light-dark(#536071, #aab4c3));
+  --project-line: var(--dsw-alias-border-l2, light-dark(#dce2ea, #363d48));
+  --project-blue: light-dark(#3157cd, #a2b8ff);
+  --project-blue-text: light-dark(#fff, #16213a);
+  --project-selected: color-mix(in srgb, var(--project-blue) 10%, var(--project-paper));
+  --project-radius: 6px;
+  color: var(--project-ink);
+  font: 13px/1.55 var(--ds-font-family, system-ui, "Microsoft YaHei", sans-serif);
+}
+
+.surface :focus-visible {
+  outline: 2px solid var(--project-blue);
+  outline-offset: -2px;
+}
+
+.surface .button {
+  box-sizing: border-box;
+  min-height: 32px;
+  height: auto;
+  padding: 4px 9px;
+  border: 1px solid var(--project-line);
+  border-radius: var(--project-radius);
+  background: var(--project-paper);
+  color: var(--project-ink);
+  box-shadow: none;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.surface .button:hover:not(:disabled) { background: var(--project-selected); }
+
+.surface .primary {
+  border-color: transparent;
+  background: var(--project-blue);
+  color: var(--project-blue-text);
+  font-weight: 600;
+}
+
+.surface .primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--project-blue) 89%, var(--project-ink));
+}
+
+.surface .button:disabled { opacity: .45; }

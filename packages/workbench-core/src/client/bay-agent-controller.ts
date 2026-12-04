@@ -1,6 +1,6 @@
 import { BAY_AGENT_ROUTE } from '../bay-agent-contract.ts'
 import { workbenchFetch } from './workbench-access.ts'
-import type { BayAgentControllerSnapshotV1, BayAgentControllerV1, BayAgentWorkerRuntimeV1 } from '../foundation/workbench-bay-agent-work.ts'
+import type { BayAgentControllerSnapshotV1, BayAgentControllerV1, BayAgentWorkerRuntimeV1, CreateProjectTaskResult } from '../foundation/workbench-bay-agent-work.ts'
 
 export interface BayAgentWorkbenchTargetRow {
   workbenchId: string
@@ -62,6 +62,11 @@ export function createRemoteBayAgentController(initialWorkbenchId: string, fetch
       try { return await operation } finally { ensures.delete(id) }
     },
     async createWorkItem(input) { const result = await request(workbenchId, 'create', { input }); return result.value as Awaited<ReturnType<BayAgentControllerV1['createWorkItem']>> },
+    async createProjectTask(id, input) {
+      if (id !== workbenchId) throw new Error('工作台已切换，请从当前项目重新打开待办入口。')
+      const result = await request(id, 'create-project-task', { input })
+      return result.value as CreateProjectTaskResult
+    },
     async startWorkItem(id) { const result = await request(workbenchId, 'start', { id }); return result.value as Awaited<ReturnType<BayAgentControllerV1['startWorkItem']>> },
     async acceptWorkItem(id) { await request(workbenchId, 'accept', { id }) },
     async retryWorkItem(id) { await request(workbenchId, 'recover', { id }) },

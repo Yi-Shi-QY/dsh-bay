@@ -471,7 +471,7 @@
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  color: var(--dsw-alias-label-warning, #a65d00);
+  color: var(--bay-status-warning);
   font-size: 12px;
 }
 

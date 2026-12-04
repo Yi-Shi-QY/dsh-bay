@@ -52,6 +52,12 @@ export type WorkbenchMemoryWriteResult =
   | { status: 'committed'; entry: WorkbenchMemoryEntry; body: string }
   | { status: 'conflict'; actualRevision: number }
 
+export interface WorkbenchMemoryPage {
+  entries: WorkbenchMemoryEntry[]
+  pendingCount: number
+  nextOffset?: number
+}
+
 export interface WorkbenchMemoryStore {
   index(workbenchId: string): WorkbenchMemoryIndex
   list(workbenchId: string, query?: string, areaId?: string, limit?: number, verification?: MemoryVerification): WorkbenchMemoryEntry[]

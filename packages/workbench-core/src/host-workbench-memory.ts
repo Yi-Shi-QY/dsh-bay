@@ -5,7 +5,7 @@ import { atomicJson } from './host-workbench-directory.ts'
 import type { WorkbenchRecordV2 } from './foundation/persistence.ts'
 import { projectMetadataFolder } from './host-workbench-projects.ts'
 import { acquireFileLock } from './host-file-lock.ts'
-import type { MemoryVerification, WorkbenchMemoryEntry, WorkbenchMemoryIndex, WorkbenchMemoryPromptProjection, WorkbenchMemoryWrite } from './workbench-memory-contract.ts'
+import type { MemoryVerification, WorkbenchMemoryEntry, WorkbenchMemoryIndex, WorkbenchMemoryPage, WorkbenchMemoryPromptProjection, WorkbenchMemoryWrite } from './workbench-memory-contract.ts'
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 const validId = (id: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$/u.test(id)
@@ -42,6 +42,17 @@ export class HostWorkbenchMemory {
   }
   list(workbenchId: string, query = '', areaId?: string, limit = 100, verification?: MemoryVerification): WorkbenchMemoryEntry[] {
     return this.matchingEntries(workbenchId, query, areaId, verification).slice(0, Math.min(100, Math.max(1, limit)))
+  }
+  browse(workbenchId: string, options: { projectId?: string; query: string; review: boolean; offset: number }): WorkbenchMemoryPage {
+    const entries = Object.values(this.index(workbenchId).entries)
+      .filter(row => !row.removed && (options.projectId === undefined || row.projectId === options.projectId))
+    const pendingCount = entries.filter(row => row.verification !== 'verified').length
+    const query = options.query.trim().toLocaleLowerCase()
+    const matches = entries.filter(row => (!options.review || row.verification !== 'verified')
+      && (!query || (row.title + '\n' + row.summary).toLocaleLowerCase().includes(query)))
+      .sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id))
+    const end = options.offset + 50
+    return { entries: matches.slice(options.offset, end), pendingCount, ...(end < matches.length ? { nextOffset: end } : {}) }
   }
   private matchingEntries(workbenchId: string, query: string, areaId?: string, verification?: MemoryVerification): WorkbenchMemoryEntry[] {
     const record = this.recordFor?.(workbenchId), projectId = areaId && (record?.projects?.[areaId] ? areaId : record?.areaProjects?.[areaId]?.projectId)

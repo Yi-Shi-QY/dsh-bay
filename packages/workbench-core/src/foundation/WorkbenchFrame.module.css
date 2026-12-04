@@ -822,8 +822,8 @@
 
 .browserHandoffStatus[data-workbench-collaboration-notice='stale'],
 .browserWorkspaceStatus[data-workbench-collaboration-notice='stale'] {
-  border-color: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #c88719) 42%, var(--dsw-alias-border-l2));
-  color: var(--dsw-alias-state-warning-primary, #c88719);
+  border-color: color-mix(in srgb, var(--bay-status-warning) 42%, var(--dsw-alias-border-l2));
+  color: var(--bay-status-warning);
 }
 
 .transitionWait {
@@ -2507,14 +2507,14 @@
   font-weight: 600;
 }
 
-.pendingBindingDot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-warning-primary, #d99500); }
+.pendingBindingDot { width: 6px; height: 6px; border-radius: 50%; background: var(--bay-status-warning); }
 
 .pendingBindingBadge {
   padding: 2px 6px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d99500) 36%, var(--dsw-alias-border-l2));
+  border: 1px solid color-mix(in srgb, var(--bay-status-warning) 36%, var(--dsw-alias-border-l2));
   border-radius: 999px;
-  color: var(--dsw-alias-state-warning-primary, #a96d00);
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d99500) 10%, transparent);
+  color: var(--bay-status-warning);
+  background: color-mix(in srgb, var(--bay-status-warning) 10%, transparent);
   font-size: 10px;
   font-weight: 500;
 }
@@ -3592,34 +3592,13 @@
     width: auto;
     max-width: 150px;
   }
-
-  .bindingChip {
-    max-width: 145px;
-  }
 }
 
-/* Expanded Areas below 400px keep the same command order while reducing the
- * amount of text carried by each control. The binding identity and the fixed
- * Area actions remain reachable; tab labels are the first content to give up.
- * The 320px product floor is enforced by split geometry in WorkbenchFrame.
- */
+/* Compress the page strip after the project buttons and binding chip. */
 @container workbench-area (max-width: 399px) {
   .areaHeader {
     gap: 2px;
     padding-inline: 4px;
-  }
-
-  .bindingChip {
-    width: 28px;
-    max-width: 28px;
-    justify-content: center;
-    padding-inline: 2px;
-    gap: 0;
-  }
-
-  .bindingTitle,
-  .bindingRunning {
-    display: none;
   }
 
   .areaTabStrip {
@@ -3671,15 +3650,6 @@
 }
 
 @container workbench-area (max-width: 290px) {
-  .bindingTitle {
-    display: none;
-  }
-
-  .bindingChip {
-    width: 23px;
-    padding: 0 2px;
-  }
-
   .editorChooser {
     flex: 0 1 auto;
   }
@@ -3702,15 +3672,6 @@
   .areaHeader {
     gap: 1px;
     padding-inline: 2px;
-  }
-
-  .areaTab:not([data-active='true']) {
-    display: none;
-  }
-
-  .areaTab[data-active='true'] .areaTabSelect {
-    max-width: 100%;
-    padding-inline: 3px;
   }
 
   .areaTabAdd,
@@ -4311,8 +4272,8 @@
 }
 
 .settingsPackageDependencyList li[data-state='warning'] {
-  border-color: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 35%, var(--dsw-alias-border-l2));
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 5%, var(--dsw-alias-bg-layer-1));
+  border-color: color-mix(in srgb, var(--bay-status-warning) 35%, var(--dsw-alias-border-l2));
+  background: color-mix(in srgb, var(--bay-status-warning) 5%, var(--dsw-alias-bg-layer-1));
 }
 
 .settingsPackageDependencyIdentity,
@@ -4343,7 +4304,7 @@
 .settingsPackageDependencyFacts { align-items: flex-end; }
 .settingsPackageDependencyFacts span { font-size: 9px; font-weight: 600; white-space: nowrap; }
 .settingsPackageDependencyFacts span[data-state='ready'] { color: var(--dsw-alias-state-success-primary); }
-.settingsPackageDependencyFacts span[data-state='warning'] { color: var(--dsw-alias-state-warning-primary); }
+.settingsPackageDependencyFacts span[data-state='warning'] { color: var(--bay-status-warning); }
 .settingsPackageDependencyFacts span[data-state='error'] { color: var(--dsw-alias-state-error-primary); }
 .settingsPackageDependencyFacts span[data-state='unknown'] { color: var(--dsw-alias-label-tertiary); }
 
@@ -4355,7 +4316,7 @@
   line-height: 1.45;
 }
 
-.settingsPackageDependencyWarning { color: var(--dsw-alias-state-warning-primary); }
+.settingsPackageDependencyWarning { color: var(--bay-status-warning); }
 
 .settingsPackageImportSteps {
   display: grid;
@@ -4415,13 +4376,13 @@
   flex-direction: column;
   gap: 7px;
   padding: 10px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary) 38%, var(--dsw-alias-border-l2));
+  border: 1px solid color-mix(in srgb, var(--bay-status-warning) 38%, var(--dsw-alias-border-l2));
   border-radius: 10px;
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 7%, var(--dsw-alias-bg-base));
+  background: color-mix(in srgb, var(--bay-status-warning) 7%, var(--dsw-alias-bg-base));
 }
 
 .settingsPackageRestartPrompt > div:first-child { display: flex; flex-direction: column; gap: 2px; }
-.settingsPackageRestartPrompt > div:first-child span { color: var(--dsw-alias-state-warning-primary); font-size: 8px; font-weight: 700; letter-spacing: .1em; }
+.settingsPackageRestartPrompt > div:first-child span { color: var(--bay-status-warning); font-size: 8px; font-weight: 700; letter-spacing: .1em; }
 .settingsPackageRestartPrompt > div:first-child strong { font-size: 12px; }
 .settingsPackageRestartPrompt > div:first-child small,
 .settingsPackageRestartPrompt > p { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 9px; line-height: 1.45; }
@@ -4559,14 +4520,14 @@
   gap: 6px;
   margin: 0;
   padding: 9px 10px 10px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary) 28%, var(--dsw-alias-border-l2));
+  border: 1px solid color-mix(in srgb, var(--bay-status-warning) 28%, var(--dsw-alias-border-l2));
   border-radius: 10px;
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 5%, var(--dsw-alias-bg-base));
+  background: color-mix(in srgb, var(--bay-status-warning) 5%, var(--dsw-alias-bg-base));
 }
 
 .settingsPackagePermissions legend {
   padding: 0 4px;
-  color: var(--dsw-alias-state-warning-primary);
+  color: var(--bay-status-warning);
   font-size: 10px;
   font-weight: 700;
 }
@@ -4627,7 +4588,7 @@
   padding: 7px 9px;
   border-radius: 7px;
   color: var(--dsw-alias-label-secondary);
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 8%, var(--dsw-alias-bg-base));
+  background: color-mix(in srgb, var(--bay-status-warning) 8%, var(--dsw-alias-bg-base));
   font-size: 10px;
 }
 
@@ -4635,7 +4596,7 @@
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, var(--dsw-alias-bg-base));
 }
 
-.settingsPackageDialogIssues strong { color: var(--dsw-alias-state-warning-primary); }
+.settingsPackageDialogIssues strong { color: var(--bay-status-warning); }
 .settingsPackageDialogIssues li[data-severity='error'] strong { color: var(--dsw-alias-state-error-primary); }
 
 .settingsPackageDialogIssues li button {
@@ -4723,7 +4684,7 @@
   gap: 2px 8px;
   padding: 7px 8px;
   border-radius: 7px;
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 8%, var(--dsw-alias-bg-layer-1));
+  background: color-mix(in srgb, var(--bay-status-warning) 8%, var(--dsw-alias-bg-layer-1));
   font-size: 10px;
 }
 
@@ -4746,7 +4707,7 @@
 
 .settingsExportReadinessIssue > span {
   align-self: start;
-  color: var(--dsw-alias-state-warning-primary);
+  color: var(--bay-status-warning);
   font-size: 9px;
   font-weight: 700;
   white-space: nowrap;
@@ -4820,8 +4781,8 @@
 }
 
 .settingsExportReviewHero[data-state='warning'] {
-  border-color: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 34%, var(--dsw-alias-border-l2));
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 8%, var(--dsw-alias-bg-base));
+  border-color: color-mix(in srgb, var(--bay-status-warning) 34%, var(--dsw-alias-border-l2));
+  background: color-mix(in srgb, var(--bay-status-warning) 8%, var(--dsw-alias-bg-base));
 }
 
 .settingsExportReviewHero span,
@@ -4872,14 +4833,14 @@
 .settingsPackageLayoutOnlyHint {
   display: block;
   flex: 1 0 100%;
-  color: var(--dsw-alias-state-warning-primary);
+  color: var(--bay-status-warning);
   font-size: 10px;
   line-height: 1.35;
 }
 
 .settingsPackageLayoutOnlyAction {
-  border-color: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 36%, var(--dsw-alias-border-l2));
-  color: var(--dsw-alias-state-warning-primary);
+  border-color: color-mix(in srgb, var(--bay-status-warning) 36%, var(--dsw-alias-border-l2));
+  color: var(--bay-status-warning);
 }
 
 .settingsShareNotice {
@@ -5633,8 +5594,8 @@
   background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 5%, var(--dsw-alias-bg-base));
 }
 .settingsRuntimeCapability[data-state='limited'] {
-  border-color: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 35%, var(--dsw-alias-border-l2));
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary) 5%, var(--dsw-alias-bg-base));
+  border-color: color-mix(in srgb, var(--bay-status-warning) 35%, var(--dsw-alias-border-l2));
+  background: color-mix(in srgb, var(--bay-status-warning) 5%, var(--dsw-alias-bg-base));
 }
 .settingsRuntimeCapability > div { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
 .settingsRuntimeCapability strong { color: var(--dsw-alias-label-primary); font-size: 10px; }
@@ -7139,12 +7100,12 @@
 }
 
 .areaTabStatusDot[data-tab-status='ready'] { background: var(--dsw-alias-label-tertiary); }
-.areaTabStatusDot[data-tab-status='unbound'] { background: var(--dsw-alias-state-warning-primary, #c88719); }
+.areaTabStatusDot[data-tab-status='unbound'] { background: var(--bay-status-warning); }
 .areaTabStatusDot[data-tab-status='missing'] { background: var(--dsw-alias-state-error-primary, #d74d4d); }
 .areaTabStatusDot[data-tab-status='paused'] { background: var(--dsw-alias-label-secondary); }
 
 .areaTabStatusDot[data-tab-status='attention'] { background: var(--dsw-alias-state-error-primary, #d74d4d); }
-.areaTabStatusDot[data-tab-status='running'] { background: var(--dsw-alias-state-warn-primary, #c88719); }
+.areaTabStatusDot[data-tab-status='running'] { background: var(--bay-status-warning); }
 .areaTabStatusDot[data-tab-status='completed'] { background: var(--dsw-alias-state-success-primary, #238551); }
 .areaTabStatusDot[data-tab-status='unknown'],
 .areaTabStatusDot[data-conversation-status][data-tab-status='unbound'] {
@@ -7879,10 +7840,13 @@
   }
 }
 
-/* Expanded headers reserve real hit targets before giving the remainder to
-   tabs. Keep this after the legacy chrome rules so controls cannot shrink
-   beneath their SVGs. Collapsed rails keep their independent geometry. */
-.group:not([data-area-collapsed]) > .areaHeader .bindingControl { flex-shrink: 0; max-width: 28%; }
+/* Expanded Areas compact their project buttons, then the binding chip, then
+   the page strip. Keep interactive targets wide enough for their icons. */
+.group:not([data-area-collapsed]) > .areaHeader .bindingControl {
+  flex-shrink: 0;
+  /* Reserve space for the compact project controls and the page strip. */
+  max-width: clamp(28px, calc(100cqi - 392px), 230px);
+}
 .group:not([data-area-collapsed]) > .areaHeader .bindingChip { flex-shrink: 0; min-width: 28px; max-width: 100%; box-sizing: border-box; overflow: hidden; }
 .group:not([data-area-collapsed]) > .areaHeader .areaActions { flex: 0 0 auto; }
 .group:not([data-area-collapsed]) > .areaHeader .areaActions > button { flex-shrink: 0; box-sizing: border-box; }
@@ -7894,23 +7858,35 @@
 .group:not([data-area-collapsed]) > .areaHeader .areaTabs:empty { flex: 0 0 0; }
 .group:not([data-area-collapsed]) > .areaHeader .areaTabOverviewTrigger { width: auto; min-width: 48px; }
 
-@container workbench-area (max-width: 400px) {
+@container workbench-area (max-width: 640px) {
+  .group:not([data-area-collapsed]) > .areaHeader > :is(.areaTabOverviewTrigger, [data-area-project-trigger]) {
+    flex: 0 0 28px;
+    width: 28px;
+    min-width: 28px;
+    max-width: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+  .group:not([data-area-collapsed]) > .areaHeader > :is(.areaTabOverviewTrigger, [data-area-project-trigger]) > span { display: none; }
+}
+
+@container workbench-area (max-width: 420px) {
   .group:not([data-area-collapsed]) > .areaHeader .bindingControl { flex: 0 0 28px; max-width: 28px; }
-  .group:not([data-area-collapsed]) > .areaHeader [data-area-project-trigger] { flex: 0 0 28px; max-width: 28px; padding: 0; justify-content: center; }
-  .group:not([data-area-collapsed]) > .areaHeader [data-area-project-trigger] > span { display: none; }
-  .group:not([data-area-collapsed]) > .areaHeader .bindingChip { width: 28px; padding-inline: 2px; justify-content: center; }
+  .group:not([data-area-collapsed]) > .areaHeader .bindingChip { width: 28px; gap: 0; padding-inline: 2px; justify-content: center; }
   .group:not([data-area-collapsed]) > .areaHeader .bindingTitle,
-  .group:not([data-area-collapsed]) > .areaHeader .bindingRunning,
+  .group:not([data-area-collapsed]) > .areaHeader .bindingRunning { display: none; }
+}
+
+@container workbench-area (max-width: 400px) {
   .group:not([data-area-collapsed]) > .areaHeader .areaTabDetach,
   .group:not([data-area-collapsed]) > .areaHeader .areaTabOverviewCount { display: none; }
   .group:not([data-area-collapsed]) > .areaHeader .areaTabOverviewTrigger { width: 28px; min-width: 28px; padding: 0; }
-  .group:not([data-area-collapsed]) > .areaHeader .areaTabOverviewLabel { display: none; }
   .group:not([data-area-collapsed]) > .areaHeader .areaTabSelect { max-width: 120px; }
   .group:not([data-area-collapsed]) > .areaHeader .areaTab:not([data-active='true']) .editorGlyph { display: inline-flex; }
   .group:not([data-area-collapsed]) > .areaHeader .areaTab:not([data-active='true']) .areaTabStatusDot:not([data-conversation-status]) { display: none; }
 }
 
-@container workbench-area (max-width: 319px) {
+@container workbench-area (max-width: 279px) {
   .group:not([data-area-collapsed]) > .areaHeader .areaTab:not([data-active='true']),
   .group:not([data-area-collapsed]) > .areaHeader .areaTabClose,
   .group:not([data-area-collapsed]) > .areaHeader .areaTabScroll { display: none; }
