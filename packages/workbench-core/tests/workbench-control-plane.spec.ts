@@ -130,4 +130,28 @@ describe('Workbench Control Plane', () => {
     expect(result).toMatchObject({ status: 'conflict', source: 'settings', currentSettingsRevision: 8 })
     expect(harness.read().workbenches.a?.areaContexts?.['area-a']).toBeUndefined()
   })
+
+  it('subscribeArea fires only when that specific area context revision changes', async () => {
+    const listeners = new Set<() => void>()
+    const harness = settingsHarness()
+    const settings: WorkbenchControlPlaneSettings = {
+      ...harness.settings,
+      subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener) },
+      patch: async operation => {
+        const result = await harness.settings.patch(operation)
+        for (const fn of listeners) fn()
+        return result
+      },
+    }
+    const plane = new WorkbenchControlPlane({ settings })
+    const areaFired: number[] = [], otherFired: number[] = []
+    const off = plane.subscribeArea('a', 'area-a', () => areaFired.push(plane.inspect('a').areas[0]!.context.revision))
+    plane.subscribeArea('a', 'area-b-nonexistent', () => otherFired.push(1))
+    await plane.patchContext({ workbenchId: 'a', scope: 'area', areaId: 'area-a', writer: 'bay-agent', section: 'agent', expectedRevision: 0, patch: { summary: 'done' } })
+    expect(areaFired).toEqual([1])
+    expect(otherFired).toHaveLength(0)
+    off()
+    await plane.patchContext({ workbenchId: 'a', scope: 'area', areaId: 'area-a', writer: 'bay-agent', section: 'agent', expectedRevision: 1, patch: { summary: 'done again' } })
+    expect(areaFired).toHaveLength(1) // unsubscribed, no new fires
+  })
 })

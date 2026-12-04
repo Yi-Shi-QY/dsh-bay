@@ -229,6 +229,7 @@ export class BayAgentHost {
     let controller = this.controllers.get(id)
     if (controller) return controller
     controller = new BayAgentController({ workbenchId: id, adapter: new WorkbenchBayAgentAdapter(this.plane, undefined, this.memory), memory: this.memory, inspect: id => this.plane.inspect(id), runtime: this.worker, applyReadyReport: false,
+      controlPlane: this.plane,
       // A queued start runs from the host after the requesting session has returned.
       canQueueStart: () => currentWorkbenchExecutionOrigin()?.actor !== 'lan-guest',
       loadWorkState: id => this.loadProjectWorkState(id), persistWorkState: async (id, state) => { this.record(id); this.store.save(id, state); await this.updateRecord(id, record => ({ ...record, bayAgentOrchestration: portableBayAgentOrchestrationFromState(state) })) },

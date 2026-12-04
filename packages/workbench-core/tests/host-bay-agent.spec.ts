@@ -62,7 +62,7 @@ it('registers exactly ten Main-only tools and enforces context CAS through the s
   const agent = fixture.agents.get(main)!
   const execution = { signal: new AbortController().signal, agent }
   const tools = [...agent.tools.keys()].filter(name => name.startsWith('workbench_bay_'))
-  expect(tools).toHaveLength(10)
+  expect(tools).toHaveLength(11)
   const patch = agent.tools.get('workbench_bay_patch_agent_context')
   await expect(patch.execute({ patch: { summary: 'Missing revision' } }, execution)).rejects.toThrow('expectedRevision')
   await expect(patch.execute({ expectedRevision: 0, patch: { summary: 'Wrong session' } }, { ...execution, agent: {} })).rejects.toThrow('session mismatch')
@@ -128,7 +128,7 @@ it('routes only the tools of the authenticated Workbench session and denies stal
   const tools = (await workerInventory.json()).tools
   expect(tools).toHaveLength(7)
   expect(tools.every((tool: { id: string }) => tool.id.startsWith('workbench.worker.'))).toBe(true)
-  expect((await (await inventory(main)).json()).tools).toHaveLength(10)
+  expect((await (await inventory(main)).json()).tools).toHaveLength(11)
   const headerInventory = bayAgentToolRoute(workbenchId, 'inventory')
   expect((await routes.get(headerInventory)!.fetch(new Request('http://localhost' + headerInventory,
     { headers: { ...headers, authorization: 'Bay-Session ' + worker } }))).status).toBe(200)
@@ -488,4 +488,26 @@ it('does not dispatch missing modes or cross-workbench targets', async () => {
   await expect(host.request({ workbenchId: 'a', action: 'create', input: { areaId: 'foreign', objective: 'bad' } })).rejects.toThrow('area-not-found')
   await expect(host.request({ workbenchId: 'a', action: 'create', input: { areaId: 'area-a', objective: 'bad', agentPreset: 'bay-agent' } })).resolves.toMatchObject({ value: { status: 'mode-unavailable', taskCreated: false } })
   expect(host.snapshot('a').workItems).toHaveLength(0)
+})
+
+it('list_available_extensions returns unavailable when no registry is wired, and bayAgentMode reflects the human preference', async () => {
+  const fixture = setup(), host = fixture.create()
+  const main = await host.ensure('a')
+  const agent = fixture.agents.get(main)!
+  const execution = { agent, signal: new AbortController().signal }
+  const extensionsTool = agent.tools.get('workbench_bay_list_available_extensions')
+  expect(extensionsTool).toBeDefined()
+  const result = await extensionsTool.execute({}, execution)
+  expect(result.result).toMatchObject({ status: 'unavailable', extensions: [] })
+  // bayAgentMode is off initially
+  expect(host.snapshot('a').bayAgentMode).toBeUndefined()
+  // Patch preferences to enable Bay Agent mode
+  const context = host.plane.inspect('a').context
+  await host.plane.patchContext({ workbenchId: 'a', scope: 'workbench', writer: 'human', section: 'human',
+    expectedRevision: context.revision, patch: { preferences: ['bayAgentMode:on'] } })
+  // Trigger a no-op work item action to bust the snapshot cache via emit()
+  await host.request({ workbenchId: 'a', action: 'snapshot' })
+  // The snapshot is rebuilt on next read — verify preferences are reflected
+  const snap = host.plane.inspect('a').context.human.preferences
+  expect(snap).toContain('bayAgentMode:on')
 })

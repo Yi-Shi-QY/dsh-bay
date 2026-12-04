@@ -37,7 +37,7 @@ import type { BayAgentControllerV1 } from './workbench-bay-agent-work.ts'
 
 const uid = () => 'floating-' + browserSafeUuid()
 const BAY_AGENT_TAB_ID = 'bay-agent-main'
-const EMPTY_BAY_AGENT_SNAPSHOT = { workbenchId: '', areas: [], workItems: [], assignments: [], attention: [], orchestration: { workbenchId: '', currentEventSeq: 0, activeWorkItems: [], activeAssignments: [], openAttention: [], recentReports: [], recentBlockers: [], recentDecisions: [], recentEvents: [] } } as const
+const EMPTY_BAY_AGENT_SNAPSHOT = { workbenchId: '', areas: [], workItems: [], assignments: [], attention: [], bayAgentMode: false, orchestration: { workbenchId: '', currentEventSeq: 0, activeWorkItems: [], activeAssignments: [], openAttention: [], recentReports: [], recentBlockers: [], recentDecisions: [], recentEvents: [] } } as const
 
 type BayAgentWorkspace = { workspaceId: string; sessionIds: readonly string[] }
 
@@ -192,6 +192,11 @@ export function WorkbenchFloatingWorkspace(props: Props) {
   const revealBayAgent = () => {
     if (bayAgent) void openBayAgentConversation(runtime, bayAgent, workbenchId, workspaces, t('floating.mainUnavailable'))
   }
+  const revealBayAgentRef = useRef(revealBayAgent)
+  revealBayAgentRef.current = revealBayAgent
+  // Auto-open the Bay Agent tab whenever Bay Agent mode is active.
+  const bayAgentMode = baySnapshot.bayAgentMode === true
+  useEffect(() => { if (bayAgentMode && visible) void revealBayAgentRef.current() }, [bayAgentMode, visible])
   const toggleBayAgent = () => {
     if (!runtime.find('bay-agent-main', workbenchId)) { void revealBayAgent(); return }
     runtime.forget('bay-agent-main', workbenchId)

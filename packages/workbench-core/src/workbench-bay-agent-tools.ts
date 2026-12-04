@@ -2,6 +2,7 @@ import type { AgentKitToolEffectV1, AgentKitToolV1 } from './agent-kit-contract.
 import { BayAgentDispatchConstraintError, type BayAgentController } from './foundation/workbench-bay-agent-work.ts'
 import type { WorkbenchControlPlane } from './foundation/workbench-control-plane.ts'
 import type { WorkbenchMemoryStore, WorkbenchMemoryWrite, MemorySource } from './workbench-memory-contract.ts'
+import type { WorkbenchExtensionAccessSnapshotV1 } from './workbench-extension-access.ts'
 import { areaContextOf } from './foundation/workbench-context.ts'
 
 export const BAY_AGENT_TOOL_MODULE = 'workbench.bay'
@@ -11,6 +12,8 @@ type ToolDependencies = {
   controller(id: string): BayAgentController
   memory: WorkbenchMemoryStore | undefined
   createWork(id: string, args: Record<string, unknown>): Promise<unknown>
+  /** Optional: returns the current extension access snapshot for the active Workbench. */
+  extensionAccess?: () => WorkbenchExtensionAccessSnapshotV1
 }
 
 const text = { type: 'string', minLength: 1 }
@@ -173,6 +176,14 @@ export function createWorkbenchBayAgentTools(deps: ToolDependencies): readonly A
       const snapshot = deps.plane.inspect(id)
       return { projects: snapshot.projects?.map(({ projectId, name, relativePath, workspaceId }) => ({ projectId, name, relativePath, workspaceId })) ?? [],
         ...(args.view === 'projects' ? {} : { areas: snapshot.areas.map(({ areaId, label, active, archived, ownership, project }) => ({ areaId, label, active, archived, ownership, project })) }) }
+    }),
+    tool('list_available_extensions', 'read', 'List inner-page extensions installed in this Workbench with their AgentKit module IDs and availability status.', {}, [], () => {
+      const access = deps.extensionAccess?.()
+      if (!access) return { status: 'unavailable' as const, extensions: [] }
+      return {
+        status: access.status,
+        extensions: access.extensions.map(({ moduleId, label, editorIds, allowed, availability }) => ({ moduleId, label, editorIds, allowed, availability })),
+      }
     }),
   ]
 }

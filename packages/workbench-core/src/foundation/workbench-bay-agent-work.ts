@@ -266,6 +266,8 @@ export interface BayAgentControllerSnapshotV1 {
   attention: readonly BayAgentAttentionV1[]
   orchestration: BayAgentOrchestrationProjectionV1
   error?: string
+  /** True when "bayAgentMode:on" is set in human.preferences. */
+  bayAgentMode?: boolean
   agentModes?: readonly { id: string; name: string; description?: string }[]
   /** Host-reported composition capabilities for the selectable Worker modes. */
   agentModeCapabilities?: readonly {
@@ -346,6 +348,8 @@ export interface CreateBayAgentControllerOptionsV1 {
   memory?: WorkbenchMemoryPromptSource | undefined
   inspect: (workbenchId?: string) => WorkbenchControlPlaneSnapshotV1
   runtime: BayAgentWorkerRuntimeV1
+  /** Optional subscription to Workbench settings changes for reactive snapshot fields. */
+  controlPlane?: { subscribe(listener: () => void): () => void } | undefined
   canQueueStart?: () => boolean
   applyReadyReport?: boolean
   sessionCreator?: BayAgentSessionCreatorV1
@@ -386,6 +390,7 @@ export class BayAgentController implements BayAgentControllerV1 {
   private readonly mainSessionRequests = new Map<string, Promise<string | undefined>>()
   private readonly unsubscribeRuntime: () => void
   private readonly unsubscribeRuntimeEnvelope: (() => void) | undefined
+  private readonly unsubscribePlane: (() => void) | undefined
 
   constructor(private readonly options: CreateBayAgentControllerOptionsV1) {
     this.runtime = options.runtime
@@ -398,9 +403,10 @@ export class BayAgentController implements BayAgentControllerV1 {
     this.unsubscribeRuntimeEnvelope = options.runtime.subscribeEnvelope?.(envelope => {
       return this.handleRuntimeEnvelope(envelope).catch(error => { this.error = String(error); this.emit(); throw error })
     })
+    this.unsubscribePlane = options.controlPlane?.subscribe(() => { this.snapshotCache = undefined; this.emit() })
     this.load(options.workbenchId)
   }
-  dispose(): void { this.unsubscribeRuntime(); this.unsubscribeRuntimeEnvelope?.(); this.listeners.clear() }
+  dispose(): void { this.unsubscribeRuntime(); this.unsubscribeRuntimeEnvelope?.(); this.unsubscribePlane?.(); this.listeners.clear() }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener) }
   setWorkbenchId(workbenchId: string): void {
     if (workbenchId === this.options.workbenchId) return
@@ -412,10 +418,13 @@ export class BayAgentController implements BayAgentControllerV1 {
   getSnapshot(): BayAgentControllerSnapshotV1 {
     if (this.snapshotCache) return this.snapshotCache
     const state = this.state(this.options.workbenchId)
+    const preferences = this.options.inspect(this.options.workbenchId).context.human.preferences
+    const bayAgentMode = preferences.includes('bayAgentMode:on')
     return this.snapshotCache = { workbenchId: this.options.workbenchId, areas: this.readAreas(),
       ...(this.sessionId ? { bayAgentSessionId: this.sessionId, sessionId: this.sessionId } : {}),
       workItems: state.workItems, assignments: state.assignments, attention: state.attention,
       orchestration: this.getOrchestrationProjection(),
+      ...(bayAgentMode ? { bayAgentMode: true } : {}),
       ...(this.error ? { error: this.error } : {}),
     }
   }

@@ -295,4 +295,23 @@ describe('Bay Agent Work Item and Worker Runtime', () => {
     expect(reports[0]?.payload).toMatchObject({ runtimeEventId: 'envelope-1', runtimeName: 'envelope-runtime', emittedAt: 42 })
     controller.dispose()
   })
+
+  it('reflects bayAgentMode from preferences and invalidates snapshot when controlPlane fires', () => {
+    const listeners = new Set<() => void>()
+    const controlPlane = { subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) } }
+    let preferences: string[] = []
+    const inspect = () => ({ ...snapshot, context: { ...snapshot.context, human: { ...snapshot.context.human, preferences } } })
+    const runtime = createBayAgentInMemoryWorkerRuntime()
+    const controller = new BayAgentController({ workbenchId: 'wb', inspect, adapter: adapter(), runtime, controlPlane })
+    expect(controller.getSnapshot().bayAgentMode).toBeUndefined()
+    preferences = ['bayAgentMode:on']
+    expect(controller.getSnapshot().bayAgentMode).toBeUndefined() // snapshot cached
+    for (const fn of listeners) fn()
+    expect(controller.getSnapshot().bayAgentMode).toBe(true) // cache busted by controlPlane
+    preferences = []
+    for (const fn of listeners) fn()
+    expect(controller.getSnapshot().bayAgentMode).toBeUndefined()
+    controller.dispose()
+    expect(listeners.size).toBe(0)
+  })
 })
