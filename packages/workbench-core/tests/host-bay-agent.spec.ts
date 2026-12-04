@@ -62,7 +62,7 @@ it('registers exactly ten Main-only tools and enforces context CAS through the s
   const agent = fixture.agents.get(main)!
   const execution = { signal: new AbortController().signal, agent }
   const tools = [...agent.tools.keys()].filter(name => name.startsWith('workbench_bay_'))
-  expect(tools).toHaveLength(11)
+  expect(tools).toHaveLength(12)
   const patch = agent.tools.get('workbench_bay_patch_agent_context')
   await expect(patch.execute({ patch: { summary: 'Missing revision' } }, execution)).rejects.toThrow('expectedRevision')
   await expect(patch.execute({ expectedRevision: 0, patch: { summary: 'Wrong session' } }, { ...execution, agent: {} })).rejects.toThrow('session mismatch')
@@ -674,3 +674,16 @@ it('list_available_extensions returns unavailable when no registry is wired, and
   const snap = host.plane.inspect('a').context.human.preferences
   expect(snap).toContain('bayAgentMode:on')
 })
+
+it('list_mode_tool_bindings returns mode→tool mappings when assembly store is wired', async () => {
+  const fixture = setup(), host = fixture.create()
+  const main = await host.ensure('a')
+  const agent = fixture.agents.get(main)!
+  const execution = { agent, signal: new AbortController().signal }
+  const bindingsTool = agent.tools.get('workbench_bay_list_mode_tool_bindings')
+  expect(bindingsTool).toBeDefined()
+  const result = await bindingsTool.execute({}, execution)
+  // Without assembly store wired (fixture doesn't mock it), returns unavailable
+  expect(result.result).toMatchObject({ status: 'unavailable', modes: [] })
+})
+

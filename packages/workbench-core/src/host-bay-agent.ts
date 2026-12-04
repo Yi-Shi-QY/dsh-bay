@@ -176,9 +176,12 @@ export class BayAgentHost {
       }
       return { target: { sessionId, ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}) } }
     } })
+    const assemblyStore = ctx.get(AGENT_ASSEMBLY_SERVICE, false) as HostAgentAssemblyStore | undefined
     this.bayTools = createWorkbenchBayAgentTools({ plane: this.plane, memory: this.memory,
       controller: id => this.controller(id), createWork: (id, args) => this.createWork(id, args),
-      kit: ctx.get(AGENT_KIT_SERVICE, false) ?? undefined })
+      kit: ctx.get(AGENT_KIT_SERVICE, false) ?? undefined,
+      listAgentModes: () => this.modes,
+      modeBinding: presetId => assemblyStore?.binding(presetId) })
     this.worker = new NativeBayWorkerRuntime({ sessions, plane: this.plane, decorate: async (sessionId, item, assignment) => {
       const resolved = await sessions.resolveAgent(sessionId as never)
       if ('error' in resolved) throw resolved.error

@@ -20,6 +20,18 @@ type ToolDependencies = {
    * Runtime: must be HostAgentKit with `inventory()` and `tool(id)` methods.
    */
   kit?: unknown
+  /**
+   * Optional: list available Agent modes with their IDs and names.
+   * Type is `unknown` to avoid host-only imports in client build.
+   * Runtime: must return Array<{ id: string; name: string; ... }>.
+   */
+  listAgentModes?: () => unknown
+  /**
+   * Optional: get approved capabilities for a given Agent mode (preset).
+   * Type is `unknown` to avoid host-only imports in client build.
+   * Runtime: binding(presetId) → { approvedCapabilities: Array<{ id, kind, version }> } | undefined.
+   */
+  modeBinding?: (presetId: string) => unknown
 }
 
 const text = { type: 'string', minLength: 1 }
@@ -200,6 +212,36 @@ export function createWorkbenchBayAgentTools(deps: ToolDependencies): readonly A
               }
             })
           return { moduleId, label, editorIds, allowed, availability, tools }
+        }),
+      }
+    }),
+    tool('list_mode_tool_bindings', 'read', 'List which AgentKit tools each available Agent mode is authorized to use, with tool capability tags. Use this to match task requirements to the right mode.', {}, [], () => {
+      const listModes = deps.listAgentModes as (() => Array<{ id: string; name: string; description?: string }>) | undefined
+      const binding = deps.modeBinding as ((presetId: string) => { approvedCapabilities: readonly { id: string; kind: string; version: string }[] } | undefined) | undefined
+      const kit = deps.kit as { tool(id: string): { capabilities?: readonly string[] } | undefined } | undefined
+      if (!listModes || !binding || !kit) {
+        return { status: 'unavailable' as const, modes: [] }
+      }
+      const modes = listModes()
+      return {
+        status: 'available' as const,
+        modes: modes.map(mode => {
+          const modeBinding = binding(mode.id)
+          const authorizedTools = modeBinding === undefined ? [] : modeBinding.approvedCapabilities
+            .filter(cap => cap.kind === 'tool')
+            .map(cap => {
+              const tool = kit.tool(cap.id)
+              return {
+                name: cap.id,
+                capabilities: tool?.capabilities ?? [],
+              }
+            })
+          return {
+            modeId: mode.id,
+            modeName: mode.name,
+            description: mode.description,
+            authorizedTools,
+          }
         }),
       }
     }),
