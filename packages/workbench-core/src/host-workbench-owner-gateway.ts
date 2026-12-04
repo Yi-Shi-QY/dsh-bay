@@ -8,6 +8,7 @@ import type { HostWorkbenchAccess } from './host-workbench-access.ts'
 import { WorkbenchAccessError } from './host-workbench-access.ts'
 import type { WorkbenchAccessContext } from './workbench-access-contract.ts'
 import { WORKBENCH_ACCESS_HEADER } from './workbench-access-contract.ts'
+import { isBayAgentToolRoute } from './bay-agent-contract.ts'
 import { isWorkbenchOwnerRoute, type createGuestNativeTransport } from './host-workbench-native-access.ts'
 import type { WorkbenchCollaborationManagerV1, WorkbenchCollaborationSessionViewV1 } from './host-workbench-collaboration.ts'
 import type { ParticipantPresenceV1, WorkbenchCommandEnvelopeV1 } from './workbench-collaboration-contract.ts'
@@ -279,6 +280,10 @@ export async function createWorkbenchOwnerGateway(options: WorkbenchOwnerGateway
               for (const name of ['accept', 'range', 'if-range']) {
                 const value = request.headers[name]
                 if (typeof value === 'string') sourceHeaders.set(name, value)
+              }
+              const selector = request.headers.authorization
+              if (isBayAgentToolRoute(url.pathname) && selector && /^Bay-Session \S+$/iu.test(selector)) {
+                sourceHeaders.set('authorization', selector)
               }
             }
             const carrierRequest = new Request(new URL(url.pathname + url.search, upstream), {

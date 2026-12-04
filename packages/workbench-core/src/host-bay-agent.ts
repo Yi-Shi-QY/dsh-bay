@@ -46,6 +46,9 @@ import { createWorkbenchBayAgentTools, patchBayAgentContext } from './workbench-
 import type { AgentKitCallContextV1 } from './agent-kit-contract.ts'
 import type { HostWorkbenchAccess } from './host-workbench-access.ts'
 import { areaContextOf } from './foundation/workbench-context.ts'
+import { assertWorkerToolLease, createWorkbenchWorkerTools, WorkerToolAccessError } from './workbench-worker-tools.ts'
+import { installBayAgentToolRoutes } from './host-bay-agent-tool-route.ts'
+import type { AgentKitToolV1 } from './agent-kit-contract.ts'
 
 declare module '@deepseek-ai/dsh-llm' { interface MessageSourceMap { 'bay-agent': { kind: 'bay-agent'; form: 'relay'; principal?: { kind: 'bay-workbench'; actor: 'lan-guest' | 'browser-owner'; accessId: string; workbenchId: string; participantId?: string; collaborationId?: string; displayName?: string; inheritedAccessIds?: readonly string[] } } } }
 
@@ -93,6 +96,7 @@ export class BayAgentHost {
   private readonly controllers = new Map<string, BayAgentController>()
   private readonly decorated = new Map<Agent, (() => void)[]>()
   private readonly decoratedAssignments = new Map<Agent, string>()
+  private readonly mountedWorkerTools = new Map<Agent, { workbenchId: string; assignmentId: string; dispose: () => void }>()
   private readonly errors = new Map<string, string>()
   readonly store: ReturnType<typeof createBayAgentStore>
   private readonly settings: WorkbenchControlPlaneSettings
@@ -239,6 +243,17 @@ export class BayAgentHost {
       },
     })
     this.controllers.set(id, controller)
+    controller.subscribe(() => {
+      for (const [agent, mounted] of this.mountedWorkerTools) {
+        if (mounted.workbenchId !== id) continue
+        const snapshot = controller.getSnapshot()
+        const assignment = snapshot.assignments.find(row => row.assignmentId === mounted.assignmentId)
+        if (assignment && assignment.state !== 'ended'
+          && snapshot.workItems.some(item => item.currentAssignmentId === assignment.assignmentId)) continue
+        mounted.dispose()
+        this.mountedWorkerTools.delete(agent)
+      }
+    })
     return controller
   }
   subscribeTaskChanges(workbenchId: string, listener: (tasks: readonly unknown[]) => void): () => void {
@@ -419,15 +434,59 @@ export class BayAgentHost {
     this.lifetime.signal.throwIfAborted()
     const record = this.record(workbenchId)
     if (sessionId !== (record.bayAgentSession?.sessionId ?? baySessionId('main:' + workbenchId))) throw new Error('Bay Agent tool session mismatch')
+    return this.scopedToolContext(workbenchId, sessionId, 'bay-agent', signal)
+  }
+
+  private scopedToolContext(workbenchId: string, sessionId: string, agentId: string, signal: AbortSignal): AgentKitCallContextV1 {
+    signal.throwIfAborted()
+    this.lifetime.signal.throwIfAborted()
     const origin = currentWorkbenchExecutionOrigin()
-    if (origin && (origin.actor === 'lan-guest' || origin.workbenchId !== workbenchId)) throw new Error('Bay Agent tools are owner-only')
+    if (origin && (origin.actor === 'lan-guest' || origin.workbenchId !== workbenchId)) throw new WorkerToolAccessError('Workbench tools are owner-only')
     const access = this.ctx.get(WORKBENCH_ACCESS_SERVICE, false) as HostWorkbenchAccess | undefined
     if (access) {
       const actor = origin ? access.getContext(origin.accessId) : access.resolve(new Headers())
-      if (actor.actor === 'lan-guest' || origin && origin.actor !== actor.actor) throw new Error('Bay Agent tools are owner-only')
+      if (actor.actor === 'lan-guest' || origin && origin.actor !== actor.actor) throw new WorkerToolAccessError('Workbench tools are owner-only')
       access.authorize(actor, 'tasks', { workbenchId, sessionId })
     }
-    return { workbenchId, sessionId, agentId: 'bay-agent', revision: 1, guest: false, signal }
+    return { workbenchId, sessionId, agentId, revision: 1, guest: false, signal }
+  }
+
+  private currentWorkerAssignment(workbenchId: string, sessionId: string, assignmentId?: string) {
+    if (this.record(workbenchId).executionPaused) throw new WorkerToolAccessError('Workbench execution is paused')
+    const snapshot = this.controller(workbenchId).getSnapshot()
+    const active = snapshot.assignments.filter(row => row.workerSessionId === sessionId && row.state !== 'ended'
+      && (assignmentId === undefined || assignmentId === row.assignmentId)
+      && snapshot.workItems.some(item => item.workItemId === row.workItemId && item.currentAssignmentId === row.assignmentId))
+    if (active.length !== 1 || !active[0]?.lease) throw new WorkerToolAccessError('Worker assignment is no longer current')
+    return active[0] as BayAgentAssignmentV1 & { lease: NonNullable<BayAgentAssignmentV1['lease']> }
+  }
+
+  private workerToolContext(workbenchId: string, assignmentId: string, sessionId: string, signal: AbortSignal): AgentKitCallContextV1 {
+    const context = this.scopedToolContext(workbenchId, sessionId, 'worker', signal)
+    this.currentWorkerAssignment(workbenchId, sessionId, assignmentId)
+    return context
+  }
+
+  private workerTools(assignment: BayAgentAssignmentV1 & { lease: NonNullable<BayAgentAssignmentV1['lease']> }) {
+    return createWorkbenchWorkerTools({
+      plane: this.plane, memory: this.memory, runtimeAssignmentId: assignment.runtimeAssignmentId ?? assignment.assignmentId,
+      reportRuntime: async (runtimeAssignmentId, event) => {
+        await this.worker.report({ ...event, runtimeAssignmentId })
+        if (event.state !== 'progress') this.worker.finish(runtimeAssignmentId)
+      },
+    }, assignment.lease)
+  }
+
+  toolSession(workbenchId: string, sessionId: string, signal: AbortSignal, toolId?: string) {
+    const isMain = this.record(workbenchId).bayAgentSession?.sessionId === sessionId
+    if (toolId && !toolId.startsWith(isMain ? 'workbench.bay.' : 'workbench.worker.')) {
+      throw new WorkerToolAccessError('Tool is unavailable for this session')
+    }
+    if (isMain) return { tools: this.bayTools, context: this.bayToolContext(workbenchId, sessionId, signal), leaseId: sessionId }
+    const assignment = this.currentWorkerAssignment(workbenchId, sessionId)
+    const context = this.workerToolContext(workbenchId, assignment.assignmentId, sessionId, signal)
+    assertWorkerToolLease(this.plane, workbenchId, sessionId, assignment.lease)
+    return { tools: this.workerTools(assignment), context, leaseId: assignment.assignmentId }
   }
   private decorateUserContext(agent: Agent, workbenchId: string, areaId: string) {
     if (this.decorated.has(agent)) return
@@ -506,6 +565,13 @@ export class BayAgentHost {
       })
     }
     if (worker) {
+      if (worker.assignment.lease && worker.assignment.workerSessionId === agent.id) {
+        const assignment = { ...worker.assignment, lease: worker.assignment.lease }
+        const dispose = mountScopedAgentKitTools(agent, this.workerTools(assignment),
+          signal => this.workerToolContext(workbenchId, assignment.assignmentId, agent.id, signal))
+        this.mountedWorkerTools.set(agent, { workbenchId, assignmentId: assignment.assignmentId, dispose })
+        disposers.push(() => { dispose(); this.mountedWorkerTools.delete(agent) })
+      }
       register('bay_report', 'Report this Assignment to Bay Agent. Ready means ready for review, not accepted completion.', { state: { enum: ['progress', 'waiting', 'ready', 'blocked', 'failed'] }, summary: textProperty, question: textProperty }, ['state', 'summary'], async args => {
         const current = this.controller(workbenchId).getSnapshot()
         const assignment = current.assignments.find(row => row.assignmentId === worker.assignment.assignmentId)
@@ -826,6 +892,8 @@ export function installBayAgentHost(ctx: Context): (() => void) | undefined {
     }
     return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
   }
+  const disposeTools = directory && access ? installBayAgentToolRoutes(connection.fetch, directory, access,
+    (workbenchId, sessionId, signal, toolId) => host.toolSession(workbenchId, sessionId, signal, toolId), readJson) : undefined
   const disposeAgent = connection.fetch.register({ path: BAY_AGENT_ROUTE, methods: ['POST'], requestBody: 'streaming', async fetch(request) {
     try {
       const input = object(await readJson(request))
@@ -857,5 +925,5 @@ export function installBayAgentHost(ctx: Context): (() => void) | undefined {
       return Response.json({ draft }, { headers: { 'cache-control': 'no-store' } })
     } catch (error) { return Response.json({ error: String(error) }, { status: 400, headers: { 'cache-control': 'no-store' } }) }
   } })
-  return () => { access?.setTaskRuntime(undefined); disposeSync?.(); disposeBundle?.(); disposeDraft(); disposeAgent(); host.dispose() }
+  return () => { access?.setTaskRuntime(undefined); disposeTools?.(); disposeSync?.(); disposeBundle?.(); disposeDraft(); disposeAgent(); host.dispose() }
 }

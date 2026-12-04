@@ -474,6 +474,7 @@ export function applyWorkbenchCoreFoundation(
     controlPlane = new WorkbenchControlPlane({
       settings: {
         getSnapshot: settings.getSnapshot,
+        subscribe: settings.subscribe,
         patch: async operation => {
           const result = await settings.patch(operation)
           if (result.status === 'committed') return { status: 'committed' as const, revision: result.revision }

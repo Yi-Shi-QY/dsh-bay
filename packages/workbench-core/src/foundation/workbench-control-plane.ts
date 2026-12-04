@@ -15,6 +15,7 @@ export const WORKBENCH_CONTROL_PLANE_SERVICE_NAME = 'workbenchControlPlane'
 
 /** The small Settings seam required by the Control Plane. */
 export interface WorkbenchControlPlaneSettings {
+  subscribe?(listener: () => void): () => void
   getSnapshot(): {
     status: 'loading' | 'ready' | 'unavailable'
     value: WorkbenchSettingsV4 | undefined
@@ -179,6 +180,10 @@ export interface EnsureEditorResultV1 {
  * class never edits the React Frame or the native plugin registry directly.
  */
 export class WorkbenchControlPlane {
+  /** Observe the settings snapshots that back this client's Control Plane. */
+  subscribe(listener: () => void): () => void {
+    return this.options.settings.subscribe?.(listener) ?? (() => {})
+  }
   private readonly now: () => number
   private readonly createId: (kind: string) => string
   private readonly idempotent = new Map<string, unknown>()

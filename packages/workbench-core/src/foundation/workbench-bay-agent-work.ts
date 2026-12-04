@@ -361,7 +361,7 @@ export class BayAgentController implements BayAgentControllerV1 {
     this.now = options.now ?? (() => Date.now())
     this.createId = options.createId ?? defaultId
     this.sessionId = options.loadMainSession?.(options.workbenchId)?.sessionId
-    this.unsubscribeRuntime = options.runtime.subscribe(event => {
+    this.unsubscribeRuntime = options.runtime.subscribeEnvelope ? () => {} : options.runtime.subscribe(event => {
       return this.handleRuntimeEvent(event).catch(error => { this.error = String(error); this.emit(); throw error })
     })
     this.unsubscribeRuntimeEnvelope = options.runtime.subscribeEnvelope?.(envelope => {

@@ -11,6 +11,11 @@ import { group } from '../src/foundation/model.ts'
 import { backgroundAiPreferencesOf } from '../src/foundation/background-ai-preferences.ts'
 import { HostWorkbenchDirectory } from '../src/host-workbench-directory.ts'
 import type { WorkbenchMemoryWrite } from '../src/workbench-memory-contract.ts'
+import { installBayAgentToolRoutes } from '../src/host-bay-agent-tool-route.ts'
+import { bayAgentToolRoute } from '../src/bay-agent-contract.ts'
+import { HostWorkbenchAccess } from '../src/host-workbench-access.ts'
+import { WORKBENCH_ACCESS_SERVICE } from '../src/workbench-access-contract.ts'
+import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
 
 const dispose: (() => void)[] = []
 afterEach(() => { dispose.splice(0).reverse().forEach(close => close()) })
@@ -71,11 +76,77 @@ it('registers exactly ten Main-only tools and enforces context CAS through the s
   await agent.tools.get('workbench_bay_dispatch_work_item').execute({ action: 'start', workItemId: draft.result.workItemId }, execution)
   const worker = fixture.agents.get(host.snapshot('a').assignments[0]!.workerSessionId!)!
   expect([...worker.tools.keys()].some(name => name.startsWith('workbench_bay_'))).toBe(false)
+  expect([...worker.tools.keys()].filter(name => name.startsWith('workbench_worker_'))).toHaveLength(7)
+  const workerExec = { agent: worker, signal: execution.signal }
+  const progress = worker.tools.get('workbench_worker_report_progress')
+  await expect(progress.execute({ summary: 'Found two records.' }, workerExec)).resolves.toEqual({ result: { accepted: true } })
+  expect(host.snapshot('a').assignments[0]?.reportSummary).toBe('Found two records.')
+  await expect(worker.tools.get('workbench_worker_open_attention').execute({ state: 'needs_input', question: 'Which records?' }, workerExec))
+    .resolves.toEqual({ result: { accepted: true } })
+  expect(host.snapshot('a').workItems[0]?.status).toBe('needs_input')
+  expect(host.snapshot('a').attention[0]).toMatchObject({ kind: 'needs_input', question: 'Which records?' })
+  expect(worker.tools.has('workbench_worker_report_progress')).toBe(false)
+  await expect(progress.execute({ summary: 'Late result' }, workerExec)).rejects.toThrow('no longer current')
   const draftInput = { requestId: 'stable-draft', areaId: 'area-a', objective: 'Review the draft', agentPreset: 'creator' }
   const create = agent.tools.get('workbench_bay_create_work_item')
   const first = await create.execute(draftInput, execution)
   await expect(create.execute(draftInput, execution)).resolves.toEqual(first)
   await expect(create.execute({ ...draftInput, objective: 'Changed objective' }, execution)).rejects.toThrow('different content')
+})
+
+it('routes only the tools of the authenticated Workbench session and denies stale Worker leases', async () => {
+  const fixture = setup()
+  const directory = new HostWorkbenchDirectory(join(fixture.profile, 'directory'), { create: async (folder: string) => ({ id: folder }) } as never)
+  const workbenchId = 'a'
+  await directory.create({ requestId: 'route-create', parentPath: fixture.profile, folderName: 'workbench',
+    record: { ...fixture.value.workbenches.a!, document: migrateDocumentV2ToV3({ version: 2, root: group('area-a'), activeGroupId: 'area-a' }) } })
+  await directory.bindArea({ workbenchId, areaId: 'area-a', relativePath: 'research', createDirectory: true, expectedRevision: directory.getSnapshot().revision })
+  const access = new HostWorkbenchAccess(directory)
+  const accessContext = { ...fixture.ctx, get: (name: string) => name === WORKBENCH_ACCESS_SERVICE ? access : fixture.ctx.get(name) }
+  const host = fixture.create(accessContext, directory)
+  const main = await host.ensure(workbenchId)
+  const work = await host.request({ workbenchId, action: 'create', input: { areaId: 'area-a', objective: 'Read records', agentPreset: 'creator' } })
+  const worker = work.snapshot.assignments[0]!.workerSessionId!
+  type Fetch = NonNullable<HostConnectionHandle['fetch']>
+  const routes = new Map<string, Parameters<Fetch['register']>[0]>()
+  const fetch: Fetch = { register(route) { routes.set(route.path, route); return async () => { routes.delete(route.path) } } }
+  const off = installBayAgentToolRoutes(fetch, directory, access, (id, session, signal, tool) => host.toolSession(id, session, signal, tool), request => request.json())
+  dispose.push(off)
+  const owner = access.registerOwner('test-owner', workbenchId, () => true)
+  const headers = { 'x-bay-access': owner, 'content-type': 'application/json' }
+  const inventory = (session: string, h = headers) => {
+    const route = bayAgentToolRoute(workbenchId, 'inventory')
+    return routes.get(route)!.fetch(new Request('http://localhost' + route + '?' + new URLSearchParams({ sessionId: session }), { headers: h }))
+  }
+  const invoke = (sessionId: string, toolId: string, args = {}, requestId = toolId) => {
+    const route = bayAgentToolRoute(workbenchId, 'invoke')
+    return routes.get(route)!.fetch(new Request('http://localhost' + route,
+      { method: 'POST', headers, body: JSON.stringify({ sessionId, toolId, args, requestId }) }))
+  }
+  const workerInventory = await inventory(worker)
+  expect(workerInventory.status).toBe(200)
+  const tools = (await workerInventory.json()).tools
+  expect(tools).toHaveLength(7)
+  expect(tools.every((tool: { id: string }) => tool.id.startsWith('workbench.worker.'))).toBe(true)
+  expect((await (await inventory(main)).json()).tools).toHaveLength(10)
+  const headerInventory = bayAgentToolRoute(workbenchId, 'inventory')
+  expect((await routes.get(headerInventory)!.fetch(new Request('http://localhost' + headerInventory,
+    { headers: { ...headers, authorization: 'Bay-Session ' + worker } }))).status).toBe(200)
+  expect((await inventory('unrelated')).status).toBe(403)
+  expect((await inventory(worker, { ...headers, 'x-bay-access': 'invalid' })).status).toBe(401)
+  expect((await invoke(worker, 'workbench.bay.list_areas')).status).toBe(403)
+  expect((await invoke(main, 'workbench.worker.read_context')).status).toBe(403)
+  expect((await invoke(worker, 'workbench.worker.read_context', { areaId: 'foreign-area' })).status).toBe(403)
+  expect(await (await invoke(worker, 'workbench.worker.read_context')).json()).toMatchObject({ result: { areaId: 'area-a', revision: 0 } })
+  const save = await invoke(worker, 'workbench.worker.patch_agent_context', { expectedRevision: 2, patch: { summary: 'No write' } })
+  expect(await save.json()).toMatchObject({ result: { status: 'conflict', actualRevision: 0 } })
+  expect((await invoke(worker, 'workbench.worker.report_progress', { summary: 'Started' })).status).toBe(200)
+  expect((await invoke(worker, 'workbench.worker.report_progress', { summary: 'Started' })).status).toBe(200)
+  expect(host.controller(workbenchId).listOrchestrationEvents().filter(row => row.kind === 'assignment.progress')).toHaveLength(1)
+  expect((await invoke(worker, 'workbench.worker.patch_agent_context', { expectedRevision: 0, patch: { summary: 'Done' } }, 'commit')).status).toBe(200)
+  const stale = await inventory(worker)
+  expect(stale.status).toBe(403)
+  expect(await stale.json()).toMatchObject({ error: 'Worker lease stale: context-advanced' })
 })
 
 it('reviews Worker memory revisions and records ready reports in a silent scheduling turn', async () => {
@@ -101,7 +172,16 @@ it('reviews Worker memory revisions and records ready reports in a silent schedu
   const assignment = work.snapshot.assignments[0]!
   const worker = fixture.agents.get(assignment.workerSessionId!)!
   const candidate = { ...memory, id: 'research-note', requestId: 'candidate-note', title: 'Finding', source: { kind: 'task', reference: work.snapshot.workItems[0]!.workItemId, description: 'Report source' } }
-  await expect(worker.tools.get('bay_memory_write').execute({ entry: candidate })).resolves.toMatchObject({ result: { entry: { verification: 'candidate' } } })
+  const workerExec = { agent: worker, signal: new AbortController().signal }
+  const write = worker.tools.get('workbench_worker_write_memory')
+  await expect(write.execute(candidate, workerExec)).rejects.toThrow('must be candidate')
+  const { verification: _verification, ...candidateInput } = candidate
+  await expect(write.execute(candidateInput, workerExec)).resolves.toMatchObject({ result: { entry: { projectId: project.projectId, verification: 'candidate' } } })
+  await expect(worker.tools.get('workbench_worker_read_memory').execute({ id: memory.id }, workerExec)).rejects.toThrow('outside this Worker scope')
+  await expect(worker.tools.get('workbench_worker_read_memory').execute({ id: candidate.id, revision: 1 }, workerExec)).resolves.toMatchObject({ result: { body: candidate.body } })
+  const refresh = await worker.tools.get('workbench_worker_refresh_context').execute({}, workerExec)
+  expect(refresh.result.memory.totalChars).toBeLessThanOrEqual(6000)
+  expect(refresh.result.memory.entries.map((entry: { id: string }) => entry.id)).toContain(candidate.id)
   await worker.tools.get('bay_memory_write').execute({ entry: { ...candidate, id: 'unconfirmed', requestId: 'unconfirmed-note' } })
   const section = fixture.agents.get(main)!.sections.get('bay-agent-workbench')
   expect(section.text()).toContain('Team process')
@@ -128,12 +208,12 @@ it('reviews Worker memory revisions and records ready reports in a silent schedu
   expect(host.memory!.read('a', candidate.id, 1).entry.verification).toBe('candidate')
   expect(fixture.agents.get(main)!.followup).not.toHaveBeenCalled()
   const agent = fixture.agents.get(main)!
-  const write = agent.tools.get('workbench_bay_write_memory')
+  const reviewMemory = agent.tools.get('workbench_bay_write_memory')
   const execution = { signal: new AbortController().signal, agent }
   const review = { id: candidate.id, requestId: 'approve-note', expectedRevision: 1, verification: 'verified' }
-  await expect(write.execute(review, execution)).resolves.toMatchObject({ result: { status: 'committed', entry: { revision: 2 } } })
-  await expect(write.execute({ ...review, requestId: 'different-review' }, execution)).resolves.toEqual({ result: { status: 'conflict', actualRevision: 2 } })
-  await expect(write.execute({ ...review, expectedRevision: undefined }, execution)).rejects.toThrow('expectedRevision')
+  await expect(reviewMemory.execute(review, execution)).resolves.toMatchObject({ result: { status: 'committed', entry: { revision: 2 } } })
+  await expect(reviewMemory.execute({ ...review, requestId: 'different-review' }, execution)).resolves.toEqual({ result: { status: 'conflict', actualRevision: 2 } })
+  await expect(reviewMemory.execute({ ...review, expectedRevision: undefined }, execution)).rejects.toThrow('expectedRevision')
   expect(host.memory!.read('a', candidate.id).entry.source).toEqual(candidate.source)
 })
 

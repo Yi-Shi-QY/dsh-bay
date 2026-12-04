@@ -16,6 +16,7 @@ import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type { HostWorkbenchAccess } from './host-workbench-access.ts'
 import type { AgentKitToolEffectV1 } from './agent-kit-contract.ts'
+import { isBayAgentToolRoute } from './bay-agent-contract.ts'
 import type { WorkbenchAccessContext, WorkbenchAccessTarget, WorkbenchCapability } from './workbench-access-contract.ts'
 import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
@@ -127,7 +128,7 @@ const OWNER_WORKBENCH_ROUTES = new Set([
 ])
 
 export function isWorkbenchOwnerRoute(pathname: string): boolean {
-  return OWNER_WORKBENCH_ROUTES.has(pathname)
+  return OWNER_WORKBENCH_ROUTES.has(pathname) || isBayAgentToolRoute(pathname)
 }
 
 export function createGuestNativeTransport(ctx: Context, access: HostWorkbenchAccess) {
