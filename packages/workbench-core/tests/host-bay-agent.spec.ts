@@ -128,7 +128,9 @@ it('routes only the tools of the authenticated Workbench session and denies stal
   const tools = (await workerInventory.json()).tools
   expect(tools).toHaveLength(7)
   expect(tools.every((tool: { id: string }) => tool.id.startsWith('workbench.worker.'))).toBe(true)
-  expect((await (await inventory(main)).json()).tools).toHaveLength(11)
+  const mainTools = (await (await inventory(main)).json()).tools
+  expect(mainTools).toHaveLength(12)
+  expect(mainTools).toContainEqual(expect.objectContaining({ id: 'workbench.bay.list_mode_tool_bindings' }))
   const headerInventory = bayAgentToolRoute(workbenchId, 'inventory')
   expect((await routes.get(headerInventory)!.fetch(new Request('http://localhost' + headerInventory,
     { headers: { ...headers, authorization: 'Bay-Session ' + worker } }))).status).toBe(200)

@@ -14,7 +14,8 @@ import type { WorkbenchDirectory } from './frame-settings-adapter.ts'
 import type { WorkbenchProjectV1, WorkbenchSessionEntryV1 } from '../workbench-directory-contract.ts'
 import type { BayAgentControllerV1, BayAgentControllerSnapshotV1 } from './workbench-bay-agent-work.ts'
 import type { WorkbenchMemoryEntry } from '../workbench-memory-contract.ts'
-import { WorkbenchMemoryDialog } from './WorkbenchMemoryDialog.tsx'
+import { WorkbenchProjectMemoryTimeline } from './WorkbenchProjectMemoryTimeline.tsx'
+import { WorkbenchMemorySidebar } from './WorkbenchMemorySidebar.tsx'
 import { renderAreaContextMarkdown } from './workbench-context.ts'
 import { useWorkbenchLocale } from './workbench-locale.ts'
 import type { WorkbenchMessageKey } from './workbench-messages.ts'
@@ -30,8 +31,12 @@ export function WorkbenchProjectOverview({ project, directory, workbenchId, task
   onEditBackground?: (() => void) | undefined; writable?: boolean
 }) {
   const { t } = useWorkbenchLocale()
-  const [memory, setMemory] = useState(false), [memoryCount, setMemoryCount] = useState<number>(), [memoryError, setMemoryError] = useState(false)
-  const [error, setError] = useState(''), [busy, setBusy] = useState<string>()
+  const [memory, setMemory] = useState(false)
+  const [memoryEntries, setMemoryEntries] = useState<WorkbenchMemoryEntry[]>([])
+  const [memoryCount, setMemoryCount] = useState<number>()
+  const [memoryError, setMemoryError] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState<string>()
   const sessions = directory.getProjectSessions?.(workbenchId, project.projectId) ?? []
   const items = tasks?.workItems.filter(item => item.projectId === project.projectId) ?? []
   const backgroundFacts = [
@@ -47,7 +52,12 @@ export function WorkbenchProjectOverview({ project, directory, workbenchId, task
     let live = true
     setMemoryError(false)
     void directory.memoryRequest<WorkbenchMemoryEntry[]>({ action: 'memory-list', workbenchId, projectId: project.projectId })
-      .then(rows => { if (live) setMemoryCount(rows.length) })
+      .then(rows => {
+        if (live) {
+          setMemoryEntries(rows)
+          setMemoryCount(rows.length)
+        }
+      })
       .catch(() => { if (live) setMemoryError(true) })
     return () => { live = false }
   }, [directory, workbenchId, project.projectId])
@@ -89,8 +99,9 @@ export function WorkbenchProjectOverview({ project, directory, workbenchId, task
           <div className={css.sectionTitle}><span className={css.sectionIcon}><IconDatabaseOutlineMedium size={17} /></span><div><h3>{t('project.memory')}</h3><p>{t('project.memoryHint')}</p></div></div>
           <Button size="sm" variant="outline" disabled={!writable || !directory.memoryRequest} icon={<IconDatabaseOutlineMedium size={14} />} onClick={() => setMemory(true)}>{t('action.manage')}</Button>
         </div>
-        <p className={css.memoryDescription}>{t('project.memoryDescription')}</p>
-        <div className={css.sectionMeta}>{memoryCount === undefined ? t(memoryError ? 'project.memoryFailed' : 'project.memoryReading') : memoryCount >= 100 ? t('project.memoryMany') : t('project.memoryTotal', { count: memoryCount })}</div>
+        {memoryEntries.length > 0 ? <WorkbenchProjectMemoryTimeline entries={memoryEntries} maxVisible={5} onViewAll={() => setMemory(true)} />
+          : <p className={css.memoryDescription}>{t('project.memoryDescription')}</p>}
+        {!memoryEntries.length && <div className={css.sectionMeta}>{memoryCount === undefined ? t(memoryError ? 'project.memoryFailed' : 'project.memoryReading') : t('project.memoryTotal', { count: 0 })}</div>}
       </section>
     </div>
 
@@ -108,6 +119,6 @@ export function WorkbenchProjectOverview({ project, directory, workbenchId, task
       {items.length ? <ul className={css.list}>{items.map(item => { const status = statusKeys[item.status]; return <li key={item.workItemId}><div className={css.listCopy}><strong>{item.objective}</strong><small className={css.status}>{status ? t(status) : item.status}</small></div>{!['running', 'queued', 'completed', 'ready'].includes(item.status) && controller ? <Button size="sm" variant="outline" disabled={!writable || !!busy} icon={<IconPlayOutlineMedium size={14} />} onClick={() => { void resume(item.workItemId) }}>{t(busy === item.workItemId ? 'project.resumingTask' : 'project.resumeTask')}</Button> : null}</li> })}</ul> : <p className={css.emptyState}>{t(tasks ? 'project.noTasks' : 'project.tasksOffline')}</p>}
     </section>
     {error ? <p className={css.error} role="alert">{error}</p> : null}
-    {memory ? <WorkbenchMemoryDialog directory={directory} workbenchId={workbenchId} projectId={project.projectId} onClose={() => setMemory(false)} /> : null}
+    <WorkbenchMemorySidebar open={memory} onClose={() => setMemory(false)} directory={directory} workbenchId={workbenchId} projectId={project.projectId} />
   </section>
 }

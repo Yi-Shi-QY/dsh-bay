@@ -216,6 +216,15 @@ const messages = {
   'action.edit': ['编辑', 'Edit'],
   'action.manage': ['管理', 'Manage'],
   'action.open': ['打开', 'Open'],
+  'action.collapse': ['收起', 'Collapse'],
+  'memory.thisWeek': ['本周', 'This week'],
+  'memory.lastWeek': ['上周', 'Last week'],
+  'memory.older': ['更早', 'Older'],
+  'memory.expandDetails': ['展开详情', 'Expand'],
+  'memory.expand': ['展开 {count} 条', 'Show {count} more'],
+  'memory.viewAll': ['查看全部 {count} 条记忆', 'View all {count} memories'],
+  'memory.editing': ['编辑记忆', 'Editing memory'],
+  'project.noMemories': ['还没有记忆条目', 'No memories yet'],
 } satisfies Record<string, readonly [string, string]>
 
 export type WorkbenchMessageKey = keyof typeof messages
