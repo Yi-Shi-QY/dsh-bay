@@ -7,6 +7,31 @@ import type { WorkbenchMemoryEntry, WorkbenchMemoryWrite } from '../workbench-me
 import { WorkbenchProjectMemoryTimeline } from './WorkbenchProjectMemoryTimeline.tsx'
 import css from './WorkbenchMemorySidebar.module.css'
 
+type DiffLine = { type: 'same' | 'add' | 'remove'; content: string; lineNum?: number }
+
+function computeDiff(oldText: string, newText: string): DiffLine[] {
+  const oldLines = oldText.split('\n')
+  const newLines = newText.split('\n')
+  const result: DiffLine[] = []
+
+  // 简单的逐行对比（生产环境应使用 Myers diff 算法）
+  const maxLen = Math.max(oldLines.length, newLines.length)
+  for (let i = 0; i < maxLen; i++) {
+    if (i >= oldLines.length) {
+      result.push({ type: 'add', content: newLines[i]!, lineNum: i + 1 })
+    } else if (i >= newLines.length) {
+      result.push({ type: 'remove', content: oldLines[i]!, lineNum: i + 1 })
+    } else if (oldLines[i] === newLines[i]) {
+      result.push({ type: 'same', content: oldLines[i]!, lineNum: i + 1 })
+    } else {
+      result.push({ type: 'remove', content: oldLines[i]!, lineNum: i + 1 })
+      result.push({ type: 'add', content: newLines[i]! })
+    }
+  }
+
+  return result
+}
+
 export function WorkbenchMemorySidebar({ open, onClose, directory, workbenchId, projectId }: {
   open: boolean
   onClose: () => void
@@ -17,6 +42,9 @@ export function WorkbenchMemorySidebar({ open, onClose, directory, workbenchId, 
   const { t } = useWorkbenchLocale()
   const [entries, setEntries] = useState<WorkbenchMemoryEntry[]>([])
   const [selected, setSelected] = useState<{ entry: WorkbenchMemoryEntry; body: string }>()
+  const [viewingHistory, setViewingHistory] = useState(false)
+  const [historyEntries, setHistoryEntries] = useState<Array<{ entry: WorkbenchMemoryEntry; body: string }>>([])
+  const [diffView, setDiffView] = useState<{ from: number; to: number } | null>(null)
   const [title, setTitle] = useState('')
   const [summary, setSummary] = useState('')
   const [body, setBody] = useState('')
@@ -102,6 +130,56 @@ export function WorkbenchMemorySidebar({ open, onClose, directory, workbenchId, 
     setTitle('')
     setSummary('')
     setBody('')
+    setViewingHistory(false)
+    setHistoryEntries([])
+    setDiffView(null)
+  }
+
+  const viewHistory = async (memoryId: string) => {
+    if (!directory.memoryRequest) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const current = await directory.memoryRequest<{ entry: WorkbenchMemoryEntry; body: string }>({ action: 'memory-read', workbenchId, id: memoryId })
+      const history: Array<{ entry: WorkbenchMemoryEntry; body: string }> = [current]
+
+      // 加载所有历史版本
+      for (let rev = current.entry.revision - 1; rev >= 1; rev--) {
+        try {
+          const older = await directory.memoryRequest<{ entry: WorkbenchMemoryEntry; body: string }>({ action: 'memory-read', workbenchId, id: memoryId, revision: rev })
+          history.push(older)
+        } catch {
+          break
+        }
+      }
+
+      setHistoryEntries(history)
+      setViewingHistory(true)
+      setSelected(undefined)
+    } catch (reason) {
+      setError(String(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const restoreVersion = async (memoryId: string, revision: number) => {
+    if (!directory.memoryRequest) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const version = await directory.memoryRequest<{ entry: WorkbenchMemoryEntry; body: string }>({ action: 'memory-read', workbenchId, id: memoryId, revision })
+      setSelected(version)
+      setTitle(version.entry.title)
+      setSummary(version.entry.summary)
+      setBody(version.body)
+      setViewingHistory(false)
+      setHistoryEntries([])
+    } catch (reason) {
+      setError(String(reason))
+    } finally {
+      setBusy(false)
+    }
   }
 
   useEffect(() => {
@@ -112,6 +190,9 @@ export function WorkbenchMemorySidebar({ open, onClose, directory, workbenchId, 
       setBody('')
       setQuery('')
       setError(undefined)
+      setViewingHistory(false)
+      setHistoryEntries([])
+      setDiffView(null)
     }
   }, [open])
 
@@ -155,6 +236,9 @@ export function WorkbenchMemorySidebar({ open, onClose, directory, workbenchId, 
           <h3>{t('memory.editing')}</h3>
           <p className={css.editorMeta}>
             {t('workspace.revision')} {selected.entry.revision} · {t('workspace.source')}{selected.entry.source.description}（{selected.entry.source.reference}）
+            {selected.entry.revision > 1 && <button type="button" className={css.historyLink} disabled={busy} onClick={() => { void load(selected.entry.id, selected.entry.revision - 1) }}>
+              {t('memory.viewPreviousVersion' as never)}
+            </button>}
           </p>
         </div>
         <label className={css.field}>

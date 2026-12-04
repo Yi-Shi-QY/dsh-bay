@@ -225,6 +225,9 @@ const messages = {
   'memory.viewAll': ['查看全部 {count} 条记忆', 'View all {count} memories'],
   'memory.editing': ['编辑记忆', 'Editing memory'],
   'project.noMemories': ['还没有记忆条目', 'No memories yet'],
+  'task.attention': ['需要处理', 'Needs attention'],
+  'project.noTasksInColumn': ['暂无', 'None'],
+  'memory.viewPreviousVersion': ['← 上一版本', '← Previous version'],
 } satisfies Record<string, readonly [string, string]>
 
 export type WorkbenchMessageKey = keyof typeof messages

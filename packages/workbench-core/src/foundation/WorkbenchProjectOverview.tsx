@@ -76,14 +76,26 @@ export function WorkbenchProjectOverview({ project, directory, workbenchId, task
     </header>
     <p className={css.hint}>{t('project.overviewHint')}</p>
     <div className={css.summary} aria-label={t('project.summary')}>
-      <div><span>{t('project.conversations')}</span><strong>{sessions.length}</strong></div>
-      <div><span>{t('project.tasks')}</span><strong>{items.length}</strong></div>
-      <div><span>{t('project.background')}</span><strong>{t(hasBackground ? 'project.configured' : 'project.notConfigured')}</strong></div>
-      <div><span>{t('project.memory')}</span><strong>{memoryCountLabel}</strong></div>
+      <button type="button" className={css.summaryCard} onClick={() => { document.querySelector('[data-section="conversations"]')?.scrollIntoView({ behavior: 'smooth' }) }}>
+        <span>{t('project.conversations')}</span>
+        <strong>{sessions.length}</strong>
+      </button>
+      <button type="button" className={css.summaryCard} onClick={() => { document.querySelector('[data-section="tasks"]')?.scrollIntoView({ behavior: 'smooth' }) }}>
+        <span>{t('project.tasks')}</span>
+        <strong>{items.length}</strong>
+      </button>
+      <button type="button" className={css.summaryCard} onClick={() => { document.querySelector('[data-section="background"]')?.scrollIntoView({ behavior: 'smooth' }) }}>
+        <span>{t('project.background')}</span>
+        <strong>{t(hasBackground ? 'project.configured' : 'project.notConfigured')}</strong>
+      </button>
+      <button type="button" className={css.summaryCard} onClick={() => setMemory(true)}>
+        <span>{t('project.memory')}</span>
+        <strong>{memoryCountLabel}</strong>
+      </button>
     </div>
 
     <div className={css.sectionGrid}>
-      <section className={css.section}>
+      <section className={css.section} data-section="background">
         <div className={css.sectionHeader}>
           <div className={css.sectionTitle}><span className={css.sectionIcon}><IconListPenOutlineMedium size={17} /></span><div><h3>{t('project.background')}</h3><p>{t('project.backgroundHint')}</p></div></div>
           <Button size="sm" variant="outline" disabled={!writable || !onEditBackground} icon={<IconEditOutlineMedium size={14} />} onClick={onEditBackground}>{t('action.edit')}</Button>
@@ -94,7 +106,7 @@ export function WorkbenchProjectOverview({ project, directory, workbenchId, task
         {project.contextCandidates?.length ? <details className={css.legacyContext}><summary>{t('project.legacyContext', { count: project.contextCandidates.length })}</summary>{project.contextCandidates.map(row => <article key={row.areaId}><small>{t('project.sourceArea', { id: row.areaId })}</small><pre>{renderAreaContextMarkdown(row.context)}</pre></article>)}</details> : null}
       </section>
 
-      <section className={css.section}>
+      <section className={css.section} data-section="memory">
         <div className={css.sectionHeader}>
           <div className={css.sectionTitle}><span className={css.sectionIcon}><IconDatabaseOutlineMedium size={17} /></span><div><h3>{t('project.memory')}</h3><p>{t('project.memoryHint')}</p></div></div>
           <Button size="sm" variant="outline" disabled={!writable || !directory.memoryRequest} icon={<IconDatabaseOutlineMedium size={14} />} onClick={() => setMemory(true)}>{t('action.manage')}</Button>
@@ -105,18 +117,57 @@ export function WorkbenchProjectOverview({ project, directory, workbenchId, task
       </section>
     </div>
 
-    <section className={css.section}>
+    <section className={css.section} data-section="conversations">
       <div className={css.sectionHeader}>
         <div className={css.sectionTitle}><span className={css.sectionIcon}><IconNewChatOutlineMedium size={17} /></span><div><h3>{t('project.conversations')} <span className={css.count}>{sessions.length}</span></h3><p>{t('project.conversationsHint')}</p></div></div>
         <Button size="sm" disabled={!writable} icon={<IconNewChatOutlineMedium size={14} />} onClick={onAddPage}>{t('editor.workbench.conversation.start')}</Button>
       </div>
-      {sessions.length ? <ul className={css.list}>{sessions.map(session => <li key={session.sessionKey}><div className={css.listCopy}><strong>{session.title || t('editor.workbench.conversation')}</strong><small>{session.agentPreset}{session.role === 'worker' ? ` · ${t('project.worker')}` : ''}</small></div><Button size="sm" variant="outline" disabled={!writable || !session.sessionId} onClick={() => onOpenSession(session)}>{t('action.open')}</Button></li>)}</ul> : <p className={css.emptyState}>{t('project.noConversations')}</p>}
+      {sessions.length ? <div className={css.conversationGrid}>{sessions.map(session => <div key={session.sessionKey} className={css.conversationCard}>
+        <div className={css.conversationCardBody}>
+          <h4 className={css.conversationTitle}>{session.title || t('editor.workbench.conversation')}</h4>
+          <p className={css.conversationMeta}>{session.agentPreset}{session.role === 'worker' ? ` · ${t('project.worker')}` : ''}</p>
+        </div>
+        <div className={css.conversationCardFooter}>
+          <Button size="sm" variant="outline" disabled={!writable || !session.sessionId} onClick={() => onOpenSession(session)}>{t('action.open')}</Button>
+        </div>
+      </div>)}</div> : <p className={css.emptyState}>{t('project.noConversations')}</p>}
     </section>
-    <section className={css.section}>
+    <section className={css.section} data-section="tasks">
       <div className={css.sectionHeader}>
         <div className={css.sectionTitle}><span className={css.sectionIcon}><IconChecklistOutlineMedium size={17} /></span><div><h3>{t('project.tasks')} <span className={css.count}>{items.length}</span></h3><p>{t('project.tasksHint')}</p></div></div>
       </div>
-      {items.length ? <ul className={css.list}>{items.map(item => { const status = statusKeys[item.status]; return <li key={item.workItemId}><div className={css.listCopy}><strong>{item.objective}</strong><small className={css.status}>{status ? t(status) : item.status}</small></div>{!['running', 'queued', 'completed', 'ready'].includes(item.status) && controller ? <Button size="sm" variant="outline" disabled={!writable || !!busy} icon={<IconPlayOutlineMedium size={14} />} onClick={() => { void resume(item.workItemId) }}>{t(busy === item.workItemId ? 'project.resumingTask' : 'project.resumeTask')}</Button> : null}</li> })}</ul> : <p className={css.emptyState}>{t(tasks ? 'project.noTasks' : 'project.tasksOffline')}</p>}
+      {items.length ? <div className={css.taskBoard}>
+        {[
+          { key: 'running', statuses: ['running', 'queued'], label: t('task.running' as never) },
+          { key: 'attention', statuses: ['waiting', 'needs_input', 'blocked'], label: t('task.attention' as never) },
+          { key: 'ready', statuses: ['ready'], label: t('task.ready') },
+          { key: 'done', statuses: ['completed', 'stopped'], label: t('task.completed' as never) }
+        ].map(column => {
+          const columnItems = items.filter(item => column.statuses.includes(item.status))
+          return <div key={column.key} className={css.taskColumn}>
+            <div className={css.taskColumnHeader}>
+              <h4>{column.label}</h4>
+              <span className={css.taskColumnCount}>{columnItems.length}</span>
+            </div>
+            <div className={css.taskColumnBody}>
+              {columnItems.length ? columnItems.map(item => {
+                const status = statusKeys[item.status]
+                return <div key={item.workItemId} className={css.taskCard} data-status={item.status}>
+                  <div className={css.taskCardBody}>
+                    <h5 className={css.taskCardTitle}>{item.objective}</h5>
+                    <p className={css.taskCardMeta}>{status ? t(status) : item.status}</p>
+                  </div>
+                  {!['running', 'queued', 'completed', 'ready'].includes(item.status) && controller ? <div className={css.taskCardActions}>
+                    <Button size="sm" variant="outline" disabled={!writable || !!busy} icon={<IconPlayOutlineMedium size={14} />} onClick={() => { void resume(item.workItemId) }}>
+                      {t(busy === item.workItemId ? 'project.resumingTask' : 'project.resumeTask')}
+                    </Button>
+                  </div> : null}
+                </div>
+              }) : <p className={css.taskColumnEmpty}>{t('project.noTasksInColumn' as never)}</p>}
+            </div>
+          </div>
+        })}
+      </div> : <p className={css.emptyState}>{t(tasks ? 'project.noTasks' : 'project.tasksOffline')}</p>}
     </section>
     {error ? <p className={css.error} role="alert">{error}</p> : null}
     <WorkbenchMemorySidebar open={memory} onClose={() => setMemory(false)} directory={directory} workbenchId={workbenchId} projectId={project.projectId} />

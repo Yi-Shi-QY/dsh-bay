@@ -134,6 +134,27 @@
   line-height: 1.6;
 }
 
+.historyLink {
+  margin-left: 8px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dsw-alias-state-business-primary, #9cafef);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+
+.historyLink:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #6d88ff) 10%, transparent);
+}
+
+.historyLink:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .field {
   display: flex;
   flex-direction: column;
