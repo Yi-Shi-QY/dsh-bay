@@ -2,7 +2,7 @@
 import type { ComponentProps } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { WorkbenchFloatingWorkspace } from '../src/foundation/WorkbenchFloatingWorkspace.tsx'
+import { BayAgentToolbarButton, WorkbenchFloatingWorkspace } from '../src/foundation/WorkbenchFloatingWorkspace.tsx'
 import { createFloatingWorkspaceRuntime, floatingInstanceKey } from '../src/client/floating-workspace-runtime.ts'
 import { registerWorkbenchNativeTabTitle } from '../src/client/native-tab-title-registry.tsx'
 import { defaultLayout } from '../src/foundation/model.ts'
@@ -356,4 +356,38 @@ it('shows recoverable Main creation errors without replacing the floating worksp
   fireEvent.click(screen.getByRole('button', { name: '唤出 Bay Agent' }))
   await waitFor(() => expect(runtime.find('bay-agent-main', 'one')?.tab.sessionId).toBe('restored-main'))
   expect(screen.queryByRole('status')).toBeNull()
+})
+
+it('opens the existing Bay Agent conversation directly from the toolbar', async () => {
+  const snapshot = { workbenchId: 'one', areas: [], workItems: [], assignments: [], attention: [] }
+  const ensureMainSession = vi.fn(async () => 'main-one')
+  const controller = { subscribe: () => () => {}, getSnapshot: () => snapshot, ensureMainSession } as unknown as NonNullable<ComponentProps<typeof WorkbenchFloatingWorkspace>['bayAgent']>
+  const { runtime } = setup(controller)
+  act(() => runtime.patch('one', { expanded: false }))
+  render(<BayAgentToolbarButton runtime={runtime} controller={controller} workbenchId="one" workspaces={[]}
+    className={undefined} disabled={false} attention={2} />)
+  const launcher = screen.getByRole('button', { name: '打开 Bay Agent，2 项待处理' })
+  fireEvent.click(launcher)
+  await waitFor(() => expect(runtime.find('bay-agent-main', 'one')?.tab.sessionId).toBe('main-one'))
+  expect(runtime.workspace('one')).toMatchObject({ activeId: 'bay-agent-main', expanded: true })
+  act(() => runtime.patch('one', { activeId: 'second', expanded: false }))
+  fireEvent.click(launcher)
+  expect(runtime.workspace('one')).toMatchObject({ activeId: 'bay-agent-main', expanded: true })
+  expect(ensureMainSession).toHaveBeenCalledTimes(1)
+})
+
+it('discards a Bay Agent open that finishes after switching workbenches', async () => {
+  const snapshot = { workbenchId: 'one', areas: [], workItems: [], assignments: [], attention: [] }
+  let finish!: (sessionId: string) => void
+  const ensureMainSession = vi.fn(() => new Promise<string>(resolve => { finish = resolve }))
+  const controller = { subscribe: () => () => {}, getSnapshot: () => snapshot, ensureMainSession } as unknown as NonNullable<ComponentProps<typeof WorkbenchFloatingWorkspace>['bayAgent']>
+  const { runtime } = setup(controller)
+  const launcher = screen.getByRole('button', { name: '唤出 Bay Agent' })
+  fireEvent.click(launcher)
+  expect(launcher.hasAttribute('disabled')).toBe(true)
+  act(() => runtime.setSurface(true, 'two'))
+  await act(async () => finish('main-one'))
+  expect(runtime.find('bay-agent-main', 'one')).toBeUndefined()
+  expect(runtime.find('bay-agent-main', 'two')).toBeUndefined()
+  expect(runtime.workspace('one').bayAgentOpening).toBe(false)
 })

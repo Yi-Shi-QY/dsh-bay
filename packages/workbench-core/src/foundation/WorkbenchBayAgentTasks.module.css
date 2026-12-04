@@ -1,9 +1,14 @@
 .tasks { flex: 0 0 auto; border-bottom: 1px solid var(--dsw-alias-border-l2, #d9dcdf); font: inherit; }
 .tasks summary { padding: 8px 12px; cursor: pointer; }
 .tasks summary strong { color: var(--dsw-alias-label-accent, #5268ba); }
+.summaryCount { margin-inline-start: 8px; font-size: 0.9em; }
+.currentAttention { max-height: 24vh; overflow-y: auto; padding: 0 12px; }
 .scroll { max-height: 38vh; overflow-y: auto; padding: 0 12px 10px; }
 .item, .attention, .create { margin-top: 8px; padding: 10px; border: 1px solid var(--dsw-alias-border-l2, #d9dcdf); border-radius: 8px; }
 .attention { background: color-mix(in srgb, #bb8a00 8%, transparent); }
+.attention strong { overflow-wrap: anywhere; }
+.manualDispatch > summary { padding-inline: 0; }
+.manualDispatch .create { margin-block-start: 0; }
 .title, .actions, .fields, .attention form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .title { justify-content: space-between; }
 .title strong { overflow-wrap: anywhere; }

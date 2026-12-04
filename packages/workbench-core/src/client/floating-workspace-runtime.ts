@@ -24,7 +24,7 @@ export interface FloatingInstance {
   render?: ReactNode
   target?: HTMLElement | undefined
 }
-export interface FloatingWorkspaceState extends FloatingGeometry { expanded: boolean; maximized: boolean; activeId?: string | undefined; error?: string | undefined }
+export interface FloatingWorkspaceState extends FloatingGeometry { expanded: boolean; maximized: boolean; activeId?: string | undefined; error?: string | undefined; bayAgentOpening?: boolean | undefined }
 export interface FloatingWorkspaceRuntime {
   subscribeContent(listener: () => void): () => void
   getContentSnapshot(): number

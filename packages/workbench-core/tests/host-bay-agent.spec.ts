@@ -6,7 +6,11 @@ import { join } from 'node:path'
 import { BayAgentHost } from '../src/host-bay-agent.ts'
 import { createBayAgentStore, baySessionId } from '../src/host-bay-agent-store.ts'
 import { settingsFixture } from './settings-fixtures.ts'
+import { migrateDocumentV2ToV3 } from '../src/foundation/document-v3.ts'
+import { group } from '../src/foundation/model.ts'
 import { backgroundAiPreferencesOf } from '../src/foundation/background-ai-preferences.ts'
+import { HostWorkbenchDirectory } from '../src/host-workbench-directory.ts'
+import type { WorkbenchMemoryWrite } from '../src/workbench-memory-contract.ts'
 
 const dispose: (() => void)[] = []
 afterEach(() => { dispose.splice(0).reverse().forEach(close => close()) })
@@ -44,9 +48,94 @@ function setup() {
   const llm = { prepareCall: vi.fn(async (config: any) => ({ config, stream })) }
   let readers = 0
   const ctx = { llm, on: vi.fn(() => () => {}), get: (name: string) => name === 'llm' ? llm : name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'provider-default', model: 'model-default' }) } : undefined, sessionPersistence: { flush: async () => { if (readers) throw new Error('Close journal readers before flushing writes') }, open: async () => { readers++; return { read: async () => ({ events: [] }), [Symbol.asyncDispose]: async () => { readers-- } } } } }
-  const create = (context: unknown = ctx) => { const host = new BayAgentHost(context as never, provider as never, sessions as never, profile, presets as never); dispose.push(() => host.dispose()); return host }
+  const create = (context: unknown = ctx, directory?: HostWorkbenchDirectory) => { const host = new BayAgentHost(context as never, provider as never, sessions as never, profile, presets as never, directory); dispose.push(() => host.dispose()); return host }
   return { create, agents, sessions, presets, presetRoster, value, profile, llm, stream, ctx }
 }
+
+it('registers exactly ten Main-only tools and enforces context CAS through the session registry', async () => {
+  const fixture = setup(), host = fixture.create(), main = await host.ensure('a')
+  const agent = fixture.agents.get(main)!
+  const execution = { signal: new AbortController().signal, agent }
+  const tools = [...agent.tools.keys()].filter(name => name.startsWith('workbench_bay_'))
+  expect(tools).toHaveLength(10)
+  const patch = agent.tools.get('workbench_bay_patch_agent_context')
+  await expect(patch.execute({ patch: { summary: 'Missing revision' } }, execution)).rejects.toThrow('expectedRevision')
+  await expect(patch.execute({ expectedRevision: 0, patch: { summary: 'Wrong session' } }, { ...execution, agent: {} })).rejects.toThrow('session mismatch')
+  await expect(patch.execute({ expectedRevision: 0, patch: { summary: 'First write' } }, execution)).resolves.toMatchObject({ result: { status: 'committed' } })
+  await expect(patch.execute({ expectedRevision: 0, patch: { summary: 'Stale write' } }, execution)).resolves.toMatchObject({ result: { status: 'conflict', source: 'context' } })
+  await expect(patch.execute({ expectedRevision: 1, patch: { goal: 'Overwrite human' } }, execution)).resolves.toMatchObject({ result: { status: 'rejected' } })
+  expect(host.plane.inspect('a').context.agent.summary).toBe('First write')
+  const draft = await agent.tools.get('workbench_bay_create_work_item').execute({ areaId: 'area-a', objective: 'Draft a report', agentPreset: 'creator', workspaceId: 'workspace-a' }, execution)
+  expect(draft.result.status).toBe('proposed')
+  expect(host.snapshot('a').assignments).toHaveLength(0)
+  await agent.tools.get('workbench_bay_dispatch_work_item').execute({ action: 'start', workItemId: draft.result.workItemId }, execution)
+  const worker = fixture.agents.get(host.snapshot('a').assignments[0]!.workerSessionId!)!
+  expect([...worker.tools.keys()].some(name => name.startsWith('workbench_bay_'))).toBe(false)
+  const draftInput = { requestId: 'stable-draft', areaId: 'area-a', objective: 'Review the draft', agentPreset: 'creator' }
+  const create = agent.tools.get('workbench_bay_create_work_item')
+  const first = await create.execute(draftInput, execution)
+  await expect(create.execute(draftInput, execution)).resolves.toEqual(first)
+  await expect(create.execute({ ...draftInput, objective: 'Changed objective' }, execution)).rejects.toThrow('different content')
+})
+
+it('reviews Worker memory revisions and records ready reports in a silent scheduling turn', async () => {
+  const fixture = setup()
+  const directory = new HostWorkbenchDirectory(join(fixture.profile, 'directory'), {
+    create: async (folder: string) => ({ id: folder }),
+  } as never)
+  const record = { ...fixture.value.workbenches.a!, document: migrateDocumentV2ToV3({ version: 2, root: group('area-a'), activeGroupId: 'area-a' }) }
+  await directory.create({ requestId: 'create', parentPath: fixture.profile, folderName: 'workbench', record })
+  const areaId = 'area-a'
+  await directory.bindArea({ workbenchId: 'a', areaId, relativePath: 'research', createDirectory: true, expectedRevision: directory.getSnapshot().revision })
+  const project = directory.getSnapshot().value.workbenches.a!.areaProjects![areaId]!
+  const host = fixture.create(fixture.ctx, directory)
+  const main = await host.ensure('a')
+  const snapshot = host.plane.inspect('a')
+  await host.plane.patchContext({ scope: 'project', workbenchId: 'a', projectId: project.projectId!,
+    writer: 'bay-agent', section: 'agent', expectedRevision: snapshot.areas[0]!.context.revision, patch: { completed: ['Earlier result'] } })
+  const memory: WorkbenchMemoryWrite = { id: 'team-note', requestId: 'global-note', expectedRevision: 0, title: 'Team process',
+    summary: 'Use the research report', body: 'Team convention', source: { kind: 'user', reference: 'team', description: 'Confirmed' },
+    verification: 'verified', environmentDependent: false }
+  host.memory!.write('a', memory, 'human')
+  const work = await host.request({ workbenchId: 'a', action: 'create', input: { areaId, objective: 'Research and report', agentPreset: 'creator' } })
+  const assignment = work.snapshot.assignments[0]!
+  const worker = fixture.agents.get(assignment.workerSessionId!)!
+  const candidate = { ...memory, id: 'research-note', requestId: 'candidate-note', title: 'Finding', source: { kind: 'task', reference: work.snapshot.workItems[0]!.workItemId, description: 'Report source' } }
+  await expect(worker.tools.get('bay_memory_write').execute({ entry: candidate })).resolves.toMatchObject({ result: { entry: { verification: 'candidate' } } })
+  await worker.tools.get('bay_memory_write').execute({ entry: { ...candidate, id: 'unconfirmed', requestId: 'unconfirmed-note' } })
+  const section = fixture.agents.get(main)!.sections.get('bay-agent-workbench')
+  expect(section.text()).toContain('Team process')
+  expect(section.text()).toContain('Finding')
+  expect(section.text()).toContain('candidate (unverified)')
+  await worker.tools.get('bay_report').execute({ state: 'progress', summary: 'Collecting evidence' })
+  await worker.tools.get('bay_report').execute({ state: 'ready', summary: 'Research report ready' })
+  await expect(worker.tools.get('bay_memory_write').execute({ entry: { ...candidate, expectedRevision: 1 } })).rejects.toThrow('no longer current')
+  const reply = (name: string, args: unknown) => async function* () {
+    yield { type: 'tool-call-delta', index: 0, id: 'call-' + name, name, argumentsDelta: JSON.stringify(args) }
+    yield { type: 'finish', reason: { kind: 'tool-calls' } }
+  }
+  fixture.stream.mockImplementationOnce(reply('workbench_bay_read_memory', { id: candidate.id, revision: 1 }) as never)
+  fixture.stream.mockImplementationOnce(reply('workbench_bay_write_memory', { id: candidate.id, requestId: 'approve-note', expectedRevision: 1, verification: 'verified' }) as never)
+  fixture.stream.mockImplementationOnce(async function* () {
+    yield { type: 'text-delta', index: 0, text: 'Reviewed both notes and the report.' }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })
+  await vi.waitFor(() => expect(host.snapshot('a').orchestration.recentDecisions.some(row => row.summary === 'Reviewed both notes and the report.')).toBe(true), { timeout: 6000 })
+  expect(host.snapshot('a').workItems[0]!.status).toBe('ready')
+  expect(host.plane.inspect('a').areas[0]!.context.agent.completed).toEqual(['Earlier result', 'Research report ready'])
+  expect(host.memory!.read('a', candidate.id).entry).toMatchObject({ revision: 2, verification: 'verified', projectId: project.projectId })
+  expect(host.memory!.read('a', 'unconfirmed').entry).toMatchObject({ revision: 2, verification: 'needs-revalidation' })
+  expect(host.memory!.read('a', candidate.id, 1).entry.verification).toBe('candidate')
+  expect(fixture.agents.get(main)!.followup).not.toHaveBeenCalled()
+  const agent = fixture.agents.get(main)!
+  const write = agent.tools.get('workbench_bay_write_memory')
+  const execution = { signal: new AbortController().signal, agent }
+  const review = { id: candidate.id, requestId: 'approve-note', expectedRevision: 1, verification: 'verified' }
+  await expect(write.execute(review, execution)).resolves.toMatchObject({ result: { status: 'committed', entry: { revision: 2 } } })
+  await expect(write.execute({ ...review, requestId: 'different-review' }, execution)).resolves.toEqual({ result: { status: 'conflict', actualRevision: 2 } })
+  await expect(write.execute({ ...review, expectedRevision: undefined }, execution)).rejects.toThrow('expectedRevision')
+  expect(host.memory!.read('a', candidate.id).entry.source).toEqual(candidate.source)
+})
 
 it('generates a draft from a real Cordis plugin context with a separately provided LLM service', async () => {
   const fixture = setup(), root = new Context()
@@ -166,7 +255,7 @@ it('reports native Worker preset capabilities without changing the selected mode
 it('discovers live Worker modes before dispatch and creates nothing until Bay Agent selects one', async () => {
   const fixture = setup(), host = fixture.create(), main = await host.ensure('a')
   const agent = fixture.agents.get(main)!, dispatch = agent.tools.get('bay_dispatch')
-  expect(agent.sections.get('bay-agent-workbench').text()).toContain('Select by the registered descriptions rather than a hardcoded mode-name mapping.')
+  expect(agent.sections.get('bay-agent-workbench').text()).toContain('Select by the live descriptions')
   const createCount = fixture.sessions.create.mock.calls.length
   const first = await dispatch.execute({ areaId: 'area-a', objective: 'Repair the DSH extension' })
   expect(first.result).toEqual({

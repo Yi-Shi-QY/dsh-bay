@@ -36,7 +36,65 @@ import accentFrameCss from './SessionAccentFrame.module.css'
 import type { BayAgentControllerV1 } from './workbench-bay-agent-work.ts'
 
 const uid = () => 'floating-' + browserSafeUuid()
+const BAY_AGENT_TAB_ID = 'bay-agent-main'
 const EMPTY_BAY_AGENT_SNAPSHOT = { workbenchId: '', areas: [], workItems: [], assignments: [], attention: [], orchestration: { workbenchId: '', currentEventSeq: 0, activeWorkItems: [], activeAssignments: [], openAttention: [], recentReports: [], recentBlockers: [], recentDecisions: [], recentEvents: [] } } as const
+
+type BayAgentWorkspace = { workspaceId: string; sessionIds: readonly string[] }
+
+async function openBayAgentConversation(
+  runtime: FloatingWorkspaceRuntime,
+  controller: BayAgentControllerV1,
+  workbenchId: string,
+  workspaces: readonly BayAgentWorkspace[],
+  unavailableMessage: string,
+) {
+  const epoch = runtime.epoch
+  const ownsSurface = () => runtime.enabled && runtime.epoch === epoch
+    && runtime.visibleWorkbenchId === workbenchId && runtime.hasControl?.(workbenchId) !== false
+  if (!ownsSurface() || runtime.workspace(workbenchId).bayAgentOpening) return
+
+  const existing = runtime.find(BAY_AGENT_TAB_ID, workbenchId)
+  if (existing?.tab.sessionId) {
+    runtime.patch(workbenchId, { activeId: BAY_AGENT_TAB_ID, expanded: true })
+    return
+  }
+
+  runtime.patch(workbenchId, { expanded: true, bayAgentOpening: true, error: undefined })
+  try {
+    const sessionId = await controller.ensureMainSession(workbenchId)
+    if (!ownsSurface()) return
+    if (!sessionId) throw new Error(unavailableMessage)
+    const workspaceId = workspaces.find(workspace => workspace.sessionIds.includes(sessionId))?.workspaceId
+    const tab = createSessionTab(BAY_AGENT_TAB_ID, 'workbench.conversation', { sessionId, ...(workspaceId ? { workspaceId } : {}) }, 'Bay Agent')
+    runtime.open(workbenchId, tab, false, false)
+    runtime.patch(workbenchId, { activeId: BAY_AGENT_TAB_ID })
+  } catch (error) {
+    if (ownsSurface()) runtime.patch(workbenchId, { error: error instanceof Error ? error.message : String(error) })
+  } finally {
+    runtime.patch(workbenchId, { bayAgentOpening: false })
+  }
+}
+
+export function BayAgentToolbarButton({ runtime, controller, workbenchId, workspaces, className, disabled, attention }: {
+  runtime: FloatingWorkspaceRuntime
+  controller: BayAgentControllerV1
+  workbenchId: string
+  workspaces: readonly BayAgentWorkspace[]
+  className: string | undefined
+  disabled: boolean
+  attention: number
+}) {
+  const { t } = useWorkbenchLocale()
+  const getOpening = () => runtime.workspace(workbenchId).bayAgentOpening === true
+  const opening = useSyncExternalStore(runtime.subscribe, getOpening, getOpening)
+  const label = attention > 0 ? t('workspace.openBayAgentWithAttention', { count: attention }) : t('workspace.openBayAgent')
+  return <button type="button" className={className} title={label} aria-label={label}
+    disabled={disabled || opening} aria-busy={opening}
+    onClick={() => void openBayAgentConversation(runtime, controller, workbenchId, workspaces, t('floating.mainUnavailable'))}>
+    <IconAgentPresetOutlineMedium size={16} /><span>Bay Agent</span>
+    {attention > 0 ? <strong>{attention}</strong> : null}
+  </button>
+}
 export function FloatingWorkspaceIcon({ size = 24, className }: { size?: number; className?: string } = {}) {
   return <svg className={className} width={size} height={size} style={{ width: size, height: size, display: 'block', flex: '0 0 auto' }} viewBox="0 0 1024 1024" fill="none" aria-hidden="true">
     <path d="M814 377 784 317 751 273 697 224 638 190 593 174 530 163 446 167 377 186 319 215 267 255 225 302 190 362 168 427 161 481 166 551 187 619 225 608 204 537 201 478 213 414 238 356 269 311 312 269 355 240 405 218 469 204 523 203 555 207 602 220 643 239 673 258 723 304 761 359 775 389 787 428 828 428Z" fill="var(--dsw-alias-label-link, #0b4596)" />
@@ -104,7 +162,6 @@ export function WorkbenchFloatingWorkspace(props: Props) {
   const baySnapshot = useSyncExternalStore(subscribeBayAgent, getBayAgentSnapshot, getBayAgentSnapshot)
   const space = runtime.workspace(workbenchId)
   const rows = [...runtime.instances.values()].filter(row => row.workbenchId === workbenchId && row.location === 'floating')
-  const [bayError, setBayError] = useState('')
   const [size, setSize] = useState({ width: 900, height: 600 })
   const [menu, setMenu] = useState<'add' | 'window' | 'pin' | 'tabs'>()
   const [bindingTabId, setBindingTabId] = useState<string>()
@@ -132,22 +189,8 @@ export function WorkbenchFloatingWorkspace(props: Props) {
     sessionAvailability: binding => conversationTabUnavailable(binding, { workspaces, sessions, archivedSessionIds: archived }, t),
     information: { sessions, workspaces, ...(props.sessionMarkers ? { markersByWorkspace: props.sessionMarkers } : {}), location: t('workspace.floatingWorkspace') },
   }).rows
-  const revealBayAgent = async () => {
-    if (!bayAgent) return
-    setBayError('')
-    try {
-      const sessionId = await bayAgent.ensureMainSession(workbenchId)
-      if (!sessionId) throw new Error(t('floating.mainUnavailable'))
-      const workspace = workspaces.find(item => item.sessionIds.includes(sessionId as never))
-      const tab = createSessionTab('bay-agent-main', 'workbench.conversation', { sessionId, ...(workspace ? { workspaceId: workspace.workspaceId } : {}) }, 'Bay Agent')
-      if (runtime.find('bay-agent-main', workbenchId)) runtime.update('bay-agent-main', tab, workbenchId)
-      else runtime.open(workbenchId, tab, false, true)
-      runtime.patch(workbenchId, { error: undefined })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      setBayError(message)
-      runtime.patch(workbenchId, { error: message })
-    }
+  const revealBayAgent = () => {
+    if (bayAgent) void openBayAgentConversation(runtime, bayAgent, workbenchId, workspaces, t('floating.mainUnavailable'))
   }
   const toggleBayAgent = () => {
     if (!runtime.find('bay-agent-main', workbenchId)) { void revealBayAgent(); return }
@@ -460,7 +503,7 @@ export function WorkbenchFloatingWorkspace(props: Props) {
       const id = 'bay-worker:' + sessionId
       if (!runtime.find(id, workbenchId)) runtime.open(workbenchId, createSessionTab(id, 'workbench.conversation', { sessionId, ...(workspace ? { workspaceId: workspace.workspaceId } : {}) }, 'Worker 对话'), false, true)
       activate(id)
-    }} /> : null}{tab.id === 'bay-agent-main' && !tab.sessionId ? bayError ? <div className={css.empty} role="alert"><strong>Bay Agent</strong><p>{bayError}</p><button onClick={() => void revealBayAgent()}>{t('workspace.reconnect')}</button></div> : <WorkbenchPageLoading label="Bay Agent" icon="message" /> : <div style={{ flex: 1, minHeight: 0, position: 'relative' }}><RetainedEditorTarget id={tab.id} workbenchId={workbenchId}>
+    }} /> : null}{tab.id === BAY_AGENT_TAB_ID && !tab.sessionId ? space.error ? <div className={css.empty}><button onClick={revealBayAgent}>{t('workspace.reconnect')}</button></div> : <WorkbenchPageLoading label="Bay Agent" icon="message" /> : <div style={{ flex: 1, minHeight: 0, position: 'relative' }}><RetainedEditorTarget id={tab.id} workbenchId={workbenchId}>
       <MemoizedEditor workbenchId={workbenchId} tab={tab} renderSlot={frame.renderSlot} editors={editors} editor={editor} editorAvailable={!!editor} extensionAccess={props.extensionAccess}
         projection={{ areaId, ...(project ? { projectId: project.projectId, ...(project.workspaceId ? { workspaceId: project.workspaceId } : {}) } : {}), tabId: tab.id, editorId: tab.editorId, editorScope: tab.editorScope, state: tab.state, lastKnownTitle: tab.lastKnownTitle, availability: editor ? 'available' : 'unsupported', ...(tab.sessionId ? { sessionId: tab.sessionId } : {}), ...(tab.pendingBinding ? { pendingBinding: tab.pendingBinding } : {}) }}
         commands={commands} areaClaim={'floating:' + tab.id + ':' + (tab.bindingGeneration ?? 0)} lifecycle={{ visibility: shown ? 'visible' : 'background', focused: shown && runtime.focusedBinding?.sessionId === tab.sessionId, background: editor?.declaration?.runtime.background ?? 'keep', collapsed: editor?.declaration?.runtime.collapsed ?? 'keep' }} />
@@ -478,7 +521,7 @@ export function WorkbenchFloatingWorkspace(props: Props) {
         <div ref={strip} className={css.tabs} role="tablist" aria-label={t('workspace.temporaryPages')}>{rows.map((row, index) => { const { presentation, summary } = tabRows[index]!; const systemTab = row.tab.id === 'bay-agent-main'; return <WorkbenchTabTooltip key={row.tab.id} summary={summary} disabled={menu !== undefined}><div className={css.tab} role="tab" aria-selected={active?.tab.id === row.tab.id} tabIndex={active?.tab.id === row.tab.id ? 0 : -1} aria-description={[summary.information?.detail, summary.statusLabel].filter(Boolean).join(' · ')} onPointerDown={e => { if (!systemTab) dragTab(e, row) }} onClick={() => { if (suppressClick.current) { suppressClick.current = false; return }; activate(row.tab.id) }} onKeyDown={e => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : (index + (e.key === 'ArrowRight' ? 1 : -1) + rows.length) % rows.length; activate(rows[next]!.tab.id); strip.current?.querySelectorAll<HTMLElement>('[role=tab]')[next]?.focus() } if (e.key === 'Delete' && !systemTab) { e.preventDefault(); e.stopPropagation(); void closeTab(row.tab.id) } }}><span className={css.tabGlyph}><WorkbenchEditorIcon name={presentation.icon} iconSvg={presentation.iconSvg} nativeIcon={presentation.nativeIcon} size={16} /></span>{summary.conversation ? <WorkbenchTabStatus summary={summary} /> : null}<WorkbenchNativeTabLabel instanceId={floatingInstanceKey(workbenchId, row.tab.id)} fallback={summary.title} className={css.tabLabel} fontSize={tabFontSize} />{row.unread ? <i className={css.dot} aria-label={t('workspace.unreadContent')} title={t('workspace.unreadContent')} /> : null}{systemTab ? <i aria-label={t('workspace.bayAgentMainTab')} title={t('workspace.bayAgentMainTab')} style={{ fontStyle: 'normal', fontSize: 10, opacity: .7 }}>●</i> : interactionPolicy.showTabCloseButtons !== false ? <button type="button" disabled={row.busy} aria-label={t('floating.closePrefix') + summary.title} title={t('floating.closePrefix') + summary.title} onClick={e => { e.stopPropagation(); void closeTab(row.tab.id) }}><IconCloseOutlineMedium size={12} /></button> : null}</div></WorkbenchTabTooltip> })}</div>
         <button type="button" className={css.add} aria-label={t('workspace.addTemporaryPage')} title={t('page.add')} onClick={() => setMenu(menu === 'add' ? undefined : 'add')}><IconPlusOutlineMedium size={16} /></button>
         <div className={css.headerActions} role="group" aria-label={t('workspace.floatingWindowActions')}>
-          {bayAgent ? <button type="button" aria-label={bayAgentTabVisible ? t('floating.returnAgent') : t('floating.summonAgent')} title={bayAgentTabVisible ? t('floating.returnAgent') : t('floating.summonAgent')} aria-pressed={bayAgentTabVisible} onClick={toggleBayAgent}><IconAgentPresetOutlineMedium size={16} /></button> : null}
+          {bayAgent ? <button type="button" aria-label={bayAgentTabVisible ? t('floating.returnAgent') : t('floating.summonAgent')} title={bayAgentTabVisible ? t('floating.returnAgent') : t('floating.summonAgent')} aria-pressed={bayAgentTabVisible} disabled={space.bayAgentOpening} onClick={toggleBayAgent}><IconAgentPresetOutlineMedium size={16} /></button> : null}
           <button type="button" aria-label={t('workspace.floatingWorkspaceMenu')} title={t('workspace.floatingWorkspaceMenu')} aria-expanded={menu === 'window'} onClick={() => setMenu(menu === 'window' ? undefined : 'window')}><IconEllipsisOutlineMedium size={16} /></button>
           <button type="button" aria-label={space.maximized ? t('floating.restore') : t('floating.maximize')} title={space.maximized ? t('floating.restore') : t('floating.maximize')} onClick={() => runtime.patch(workbenchId, { maximized: !space.maximized })}><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5"><path d={space.maximized ? 'M7 4h9v9M4 7h9v9H4Z' : 'M5 2H2v3m13-3h3v3M2 15v3h3m10 0h3v-3M6 14 14 6'} /></svg></button>
           <button type="button" aria-label={t('workspace.minimizeFloatingWorkspace')} title={t('workspace.minimizeFloatingWorkspace')} onClick={() => runtime.patch(workbenchId, { expanded: false })}><svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor"><path d="M4 10h12" /></svg></button>
@@ -501,7 +544,9 @@ export function WorkbenchFloatingWorkspace(props: Props) {
         /> : null}
       </div> : null}
       {space.error ? <div className={css.error} role="status">{space.error}<button type="button" title={t('workspace.dismissTip')} aria-label={t('workspace.dismissTip')} onClick={() => runtime.patch(workbenchId, { error: undefined })}>{t('workspace.dismissTip')}</button></div> : null}
-      <div className={css.content}>{rows.map(renderRow)}{!rows.length ? <div className={css.empty}><FloatingWorkspaceIcon size={44} /><p>{t('workspace.previewPagesBeforeMovingThemToAn')}</p><button onClick={() => setMenu('add')}><IconPlusOutlineMedium size={16} /> {t('page.add')}</button><small>{t('workspace.temporaryTabsAreKeptOnlyForThis')}</small></div> : null}</div>
+      <div className={css.content}>{rows.map(renderRow)}{space.bayAgentOpening && !bayAgentTabVisible
+        ? <WorkbenchPageLoading label="Bay Agent" icon="message" />
+        : !rows.length ? <div className={css.empty}><FloatingWorkspaceIcon size={44} /><p>{t('workspace.previewPagesBeforeMovingThemToAn')}</p><button onClick={() => setMenu('add')}><IconPlusOutlineMedium size={16} /> {t('page.add')}</button><small>{t('workspace.temporaryTabsAreKeptOnlyForThis')}</small></div> : null}</div>
       {menu ? <div className={css.menu} role={menu === 'pin' ? 'dialog' : 'menu'} aria-label={menu === 'pin' ? t('workspace.moveToArea') : t('floating.actions')} data-floating-menu-view={menu}>
         <div className={css.menuHeader}><strong>{menuTitle}</strong><button type="button" className={css.menuClose} aria-label={t('workspace.closeFloatingMenu')} title={t('workspace.closeMenu')} onClick={() => setMenu(undefined)}><IconCloseOutlineMedium size={14} /></button></div>
         {menu === 'add' ? <WorkbenchEditorPicker editors={chooser} mode="add" preferences={props.editorMenu} unavailable={unavailable} onSelect={editor => {

@@ -16,6 +16,30 @@ import type { AgentCapabilityApprovalV2 } from './agent-assembly-model.ts'
 import type { AgentKitSkillV1, AgentKitToolV1 } from './agent-kit-contract.ts'
 import { agentKitSkillName, agentKitToolName, type HostAgentKit } from './host-agent-kit.ts'
 import { openWorkbenchMcp } from './host-workbench-mcp.ts'
+import type { AgentKitCallContextV1 } from './agent-kit-contract.ts'
+
+/** Built-in tools use the AgentKit contract, but are scoped to their owning native session. */
+export function mountScopedAgentKitTools(agent: Agent, tools: readonly AgentKitToolV1[],
+  context: (signal: AbortSignal) => AgentKitCallContextV1): () => void {
+  const disposers: (() => void)[] = []
+  const dispose = () => { for (const off of disposers.splice(0).reverse()) off() }
+  try {
+    for (const tool of tools) {
+      disposers.push(agent.ctx.tools.register({
+        name: agentKitToolName(tool.id), description: tool.description, parameters: tool.input,
+        output: { schema: {}, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value ?? null) }] },
+        execute: async (args, execution) => {
+          if (execution.agent !== agent) throw new Error('Bay Agent tool session mismatch')
+          return { result: await tool.execute(args, context(execution.signal)) }
+        },
+      }))
+    }
+  } catch (error) {
+    dispose()
+    throw error
+  }
+  return dispose
+}
 
 export interface AgentKitBinding { readonly workbenchId: string; readonly definition: WorkbenchAgentDefinitionV1; readonly approvedCapabilities: readonly AgentCapabilityApprovalV2[] }
 

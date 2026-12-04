@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WorkbenchBayAgentTasks } from '../src/foundation/WorkbenchBayAgentTasks.tsx'
 import type { BayAgentControllerSnapshotV1, BayAgentControllerV1 } from '../src/foundation/workbench-bay-agent-work.ts'
@@ -86,4 +86,21 @@ it('reports unknown Worker capabilities without blocking task creation', () => {
   fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'Task with unknown capability' } })
   expect(createButton.disabled).toBe(false)
   expect(instance.createWorkItem).not.toHaveBeenCalled()
+})
+
+it('lets a user answer the first request before opening task details', async () => {
+  const instance = renderTasks({
+    ...emptySnapshot,
+    attention: [
+      { attentionId: 'first', workItemId: 'task-a', areaId: 'area-a', kind: 'needs_input', question: 'Which draft should I use?', status: 'open', createdAt: 1 },
+      { attentionId: 'second', workItemId: 'task-b', areaId: 'area-a', kind: 'needs_input', question: 'What format should I use?', status: 'open', createdAt: 2 },
+    ],
+  })
+  const request = screen.getByText('Which draft should I use?').closest('section')!
+  expect(request.closest('details')).toBeNull()
+  expect(screen.getByText('What format should I use?').closest('details')!.open).toBe(false)
+  expect(screen.getByText('手动派工').closest('details')!.open).toBe(false)
+  fireEvent.change(within(request).getByRole('textbox'), { target: { value: 'Use the latest draft.' } })
+  fireEvent.click(within(request).getByRole('button', { name: '答复并恢复' }))
+  await waitFor(() => expect(instance.resolveAttention).toHaveBeenCalledWith('first', 'Use the latest draft.'))
 })

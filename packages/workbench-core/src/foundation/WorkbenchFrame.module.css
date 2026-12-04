@@ -930,6 +930,19 @@
   padding: 0;
 }
 
+.workspaceActions .bayAgentButton,
+.browserWorkspaceBar .browserWorkspaceIconButton.bayAgentButton {
+  width: auto;
+  padding: 0 8px;
+  gap: 5px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.bayAgentButton strong {
+  color: var(--dsw-alias-label-accent, #5268ba);
+}
+
 .visuallyHidden {
   position: absolute;
   width: 1px;

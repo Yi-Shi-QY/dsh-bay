@@ -118,7 +118,7 @@ export class NativeBayWorkerRuntime implements BayAgentWorkerRuntimeV1 {
       }
     }
   }
-  private assertTarget(item: BayAgentWorkItemV1, assignment: BayAgentAssignmentV1) {
+  assertTarget(item: BayAgentWorkItemV1, assignment: BayAgentAssignmentV1) {
     const snapshot = this.options.plane.inspect(item.workbenchId), area = item.projectId ? projectExecutionTarget(snapshot, item.projectId, item.areaId) : snapshot.areas.find(row => row.areaId === item.areaId)
     if (!area || area.archived || assignment.lease?.projectGeneration !== area.project?.generation) throw new Error('Worker project changed')
     if (snapshot.sessions !== undefined && !snapshot.sessions.some(row => row.sessionId === assignment.workerSessionId && (item.projectId ? row.projectId === item.projectId : row.areaId === item.areaId) && row.workspaceId === area.project?.workspaceId)) throw new Error('Worker conversation ownership changed')

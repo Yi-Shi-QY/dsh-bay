@@ -74,6 +74,7 @@ export type BayAgentOrchestrationEventKindV1 =
   | 'assignment.started'
   | 'assignment.progress'
   | 'assignment.report'
+  | 'scheduler.decision'
   | 'assignment.failed'
   | 'assignment.interrupted'
   | 'attention.opened'
@@ -315,6 +316,7 @@ export interface CreateBayAgentControllerOptionsV1 {
   adapter: WorkbenchBayAgentAdapter
   inspect: (workbenchId?: string) => WorkbenchControlPlaneSnapshotV1
   runtime: BayAgentWorkerRuntimeV1
+  applyReadyReport?: boolean
   sessionCreator?: BayAgentSessionCreatorV1
   loadMainSession?: (workbenchId: string) => { sessionId: string; workspaceId?: string } | undefined
   persistMainSession?: (workbenchId: string, session: { sessionId: string; workspaceId?: string }) => Promise<void>
@@ -435,7 +437,7 @@ export class BayAgentController implements BayAgentControllerV1 {
     const eventSummary = (event: BayAgentOrchestrationEventV1) => ({ eventId: event.eventId, seq: event.seq, ...(typeof event.payload.assignmentId === 'string' ? { assignmentId: event.payload.assignmentId } : {}), ...(typeof event.payload.workItemId === 'string' ? { workItemId: event.payload.workItemId } : {}), ...(typeof event.payload.state === 'string' ? { state: event.payload.state } : {}), ...(typeof event.payload.summary === 'string' ? { summary: event.payload.summary } : {}), createdAt: event.createdAt })
     const reports = events.filter(event => ['assignment.progress', 'assignment.report', 'assignment.failed', 'assignment.interrupted'].includes(event.kind)).slice(-12).reverse().map(eventSummary)
     const blockers = events.filter(event => event.kind === 'assignment.failed' || (event.kind === 'assignment.report' && event.payload.state === 'blocked') || event.kind === 'attention.opened' && event.payload.kind === 'blocked').slice(-8).reverse().map(eventSummary)
-    const decisions = events.filter(event => ['attention.resolved', 'attention.dismissed', 'context.patch.committed', 'context.patch.conflicted', 'work-item.accepted'].includes(event.kind)).slice(-8).reverse().map(eventSummary)
+    const decisions = events.filter(event => ['attention.resolved', 'attention.dismissed', 'context.patch.committed', 'context.patch.conflicted', 'work-item.accepted', 'scheduler.decision'].includes(event.kind)).slice(-8).reverse().map(eventSummary)
     const checkpoint = this.checkpoints.get(workbenchId)
     return structuredClone({ workbenchId, currentEventSeq: Math.max(0, (this.nextEventSeq.get(workbenchId) ?? 1) - 1), activeWorkItems, activeAssignments, openAttention: state.attention.filter(row => row.status === 'open'), recentReports: reports, recentBlockers: blockers, recentDecisions: decisions, recentEvents: events.slice(-12).reverse(), ...(checkpoint === undefined ? {} : { compactedThroughSeq: checkpoint.compactedThroughSeq, checkpoint }) })
   }
@@ -457,6 +459,11 @@ export class BayAgentController implements BayAgentControllerV1 {
     const event = this.recordEvent(workbenchId, input.status === 'committed' ? 'context.patch.committed' : 'context.patch.conflicted', {
       ...(input.projectId ? { projectId: input.projectId } : {}), ...(input.areaId ? { areaId: input.areaId } : {}), expectedRevision: input.expectedRevision, ...(input.actualRevision === undefined ? {} : { actualRevision: input.actualRevision }), patchFields: [...input.patchFields],
     }, { source: 'bay-agent', idempotencyKey: `context:${input.projectId ?? input.areaId ?? 'workbench'}:${input.expectedRevision}:${input.status}:${input.patchFields.join(',')}` })
+    try { await this.save(workbenchId) } catch (error) { if (event) this.removeEvent(event.eventId); throw error }
+  }
+  async recordSchedulingDecision(throughSeq: number, summary: string): Promise<void> {
+    const workbenchId = this.options.workbenchId
+    const event = this.recordEvent(workbenchId, 'scheduler.decision', { throughSeq, summary: summary.slice(0, 2000) }, { source: 'bay-agent' })
     try { await this.save(workbenchId) } catch (error) { if (event) this.removeEvent(event.eventId); throw error }
   }
   private hasEventKey(workbenchId: string, idempotencyKey: string): boolean {
@@ -496,17 +503,24 @@ export class BayAgentController implements BayAgentControllerV1 {
     for (const event of removed) this.events.delete(event.eventId)
     this.checkpoints.set(workbenchId, checkpoint)
   }
-  async createWorkItem(input: { areaId: string; objective: string; agentPreset?: string; workspaceId?: string; scope?: string; inputs?: readonly string[]; successCriteria?: readonly string[]; start?: boolean }): Promise<BayAgentWorkItemV1> {
+  async createWorkItem(input: { areaId: string; objective: string; agentPreset?: string; workspaceId?: string; scope?: string; inputs?: readonly string[]; successCriteria?: readonly string[]; start?: boolean; requestId?: string }): Promise<BayAgentWorkItemV1> {
     const workbenchId = this.options.workbenchId
     const snapshot = this.options.inspect(workbenchId)
     if (!snapshot.areas.some(area => area.areaId === input.areaId && !area.archived)) throw new Error('area-not-found')
     const objective = input.objective.trim()
     if (!objective) throw new Error('objective-required')
     const at = this.now()
-    const item: BayAgentWorkItemV1 = { workItemId: this.createId('work-item'), workbenchId, areaId: input.areaId, ...(snapshot.areas.find(row => row.areaId === input.areaId)?.project?.projectId ? { projectId: snapshot.areas.find(row => row.areaId === input.areaId)!.project!.projectId! } : {}), objective,
+    const item: BayAgentWorkItemV1 = { workItemId: input.requestId === undefined ? this.createId('work-item') : 'work-item-request-' + input.requestId, workbenchId, areaId: input.areaId, ...(snapshot.areas.find(row => row.areaId === input.areaId)?.project?.projectId ? { projectId: snapshot.areas.find(row => row.areaId === input.areaId)!.project!.projectId! } : {}), objective,
       ...(input.agentPreset ? { agentPreset: input.agentPreset } : {}), ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
       ...(input.scope?.trim() ? { scope: input.scope.trim() } : {}), inputs: [...(input.inputs ?? [])], successCriteria: [...(input.successCriteria ?? [])],
       status: input.start ? 'queued' : 'proposed', createdAt: at, updatedAt: at }
+    const previous = input.requestId === undefined ? undefined : this.workItems.get(item.workItemId)
+    if (previous) {
+      await this.saves.get(workbenchId)
+      const content = (row: BayAgentWorkItemV1) => [row.workbenchId, row.areaId, row.projectId, row.objective, row.agentPreset, row.workspaceId, row.scope, row.inputs, row.successCriteria]
+      if (JSON.stringify(content(previous)) !== JSON.stringify(content(item))) throw new Error('Duplicate Work Item request has different content')
+      return structuredClone(this.requireWorkItem(item.workItemId))
+    }
     const createdEvent = this.recordEvent(workbenchId, 'work-item.created', { workItemId: item.workItemId, areaId: item.areaId, objective: item.objective, status: item.status }, { idempotencyKey: `work-item.created:${item.workItemId}` })
     this.workItems.set(item.workItemId, item)
     try { await this.save(workbenchId) } catch (error) { this.workItems.delete(item.workItemId); if (createdEvent) this.removeEvent(createdEvent.eventId); this.emit(); throw error }
@@ -667,7 +681,7 @@ export class BayAgentController implements BayAgentControllerV1 {
       this.recordEvent(item.workbenchId, event.type === 'assignment.interrupted' ? 'assignment.interrupted' : event.type === 'assignment.failed' ? 'assignment.failed' : 'assignment.report', { assignmentId: assignment.assignmentId, workItemId: item.workItemId, state, summary, ...runtimeMetadata }, { source: event.type === 'assignment.report' ? 'worker' : 'runtime', idempotencyKey: runtimeEventKey })
       this.assignments.set(assignment.assignmentId, { ...assignment, state: 'ended', endedAt: this.now(), reportState: state, reportSummary: summary })
       this.updateItem(item, { status: state === 'dropped' ? 'stopped' : state === 'progress' ? 'running' : state })
-      if (state === 'ready' && assignment.lease) {
+      if (state === 'ready' && assignment.lease && this.options.applyReadyReport !== false) {
         try {
           const result = await this.options.adapter.applyAreaAgentReport({ lease: assignment.lease, patch: { summary, completed: [summary] } })
           if (result.status !== 'committed') this.addAttention(item, assignment, 'decision', 'Worker 已报告完成，但项目背景已变化，未覆盖当前背景，请复核。')

@@ -1,4 +1,12 @@
 export type MemoryVerification = 'candidate' | 'verified' | 'needs-revalidation'
+export interface WorkbenchMemoryPromptProjection {
+  entries: readonly Pick<WorkbenchMemoryEntry, 'id' | 'title' | 'summary' | 'verification'>[]
+  totalChars: number
+  truncated: boolean
+}
+export interface WorkbenchMemoryPromptSource {
+  projection(workbenchId: string, areaId?: string, maximumCharacters?: number): WorkbenchMemoryPromptProjection
+}
 export interface MemorySource {
   kind: 'user' | 'task' | 'session' | 'file'
   reference: string
@@ -38,4 +46,15 @@ export interface WorkbenchMemoryWrite {
   environmentDependent: boolean
   areaId?: string
   removed?: boolean
+}
+
+export type WorkbenchMemoryWriteResult =
+  | { status: 'committed'; entry: WorkbenchMemoryEntry; body: string }
+  | { status: 'conflict'; actualRevision: number }
+
+export interface WorkbenchMemoryStore {
+  index(workbenchId: string): WorkbenchMemoryIndex
+  list(workbenchId: string, query?: string, areaId?: string, limit?: number, verification?: MemoryVerification): WorkbenchMemoryEntry[]
+  read(workbenchId: string, id: string, revision?: number): { entry: WorkbenchMemoryEntry; body: string }
+  write(workbenchId: string, input: WorkbenchMemoryWrite, author: WorkbenchMemoryEntry['author']): WorkbenchMemoryWriteResult
 }

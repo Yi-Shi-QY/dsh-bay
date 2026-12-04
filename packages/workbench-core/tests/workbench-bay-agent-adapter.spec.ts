@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   WorkbenchBayAgentAdapter,
   buildWorkbenchBayAgentPromptContext,
@@ -41,6 +41,18 @@ function snapshotFixture(): WorkbenchControlPlaneSnapshotV1 {
 }
 
 describe('Workbench Bay Agent adapter', () => {
+  it('detaches the optional bounded memory data and keeps the prompt snapshot cloneable', () => {
+    const snapshot = snapshotFixture()
+    const entries = [{ id: 'note', title: 'Draft', summary: 'Initial summary', verification: 'candidate' as const }]
+    const projection = vi.fn(() => ({ entries, totalChars: JSON.stringify(entries).length, truncated: false }))
+    const context = buildWorkbenchBayAgentPromptContext({ snapshot, areaId: 'area-current', memory: { projection } })
+    expect(projection).toHaveBeenCalledWith('workbench-a', 'area-current', 6000)
+    expect(structuredClone(context)).toEqual(context)
+    entries[0]!.summary = 'Changed after capture'
+    expect(context.memory?.entries[0]?.summary).toBe('Initial summary')
+    expect(renderWorkbenchBayAgentPromptContext(context)).toContain('candidate (unverified)')
+    expect(buildWorkbenchBayAgentPromptContext({ snapshot })).not.toHaveProperty('memory')
+  })
   it('captures only the current Area and renders the versioned prompt context', () => {
     const context = buildWorkbenchBayAgentPromptContext({
       snapshot: snapshotFixture(),
