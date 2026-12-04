@@ -33,6 +33,61 @@ csv-loader/
 
 每个扩展提供 **3–10 个面向用户任务的工具**，单工具最多 **3 个必需参数**。把经常一起完成的步骤合并成一个领域操作，拿实际使用流程核对 **80% 的操作在两次调用内完成**。工具省略可从受信任会话推导的项目 ID，带写入效果的工具明确列出目标及结果。
 
+## 工具能力标签（Tool Capabilities）
+
+**强烈建议**：在注册 AgentKit 工具时声明 `capabilities` 字段，标注工具的语义能力类别。Bay Agent 使用这些标签在派工时自动匹配任务需求与 Agent 模式的工具授权，让合适的 Worker 拿到所需工具。
+
+### 可用的能力标签
+
+```typescript
+type AgentKitToolCapabilityTagV1 =
+  | 'file-access'        // 文件读写、项目浏览、代码搜索
+  | 'web-search'         // 网页搜索、内容抓取、URL 访问
+  | 'data-query'         // 数据库查询、API 调用、结构化数据检索（如 OpenReach）
+  | 'code-execution'     // 代码执行、REPL、沙盒运行
+  | 'external-service'   // 外部服务集成（GitHub、CI/CD、Slack...）
+  | 'user-interaction'   // 需要实时用户交互（OAuth 授权、批准提示...）
+```
+
+### 注册示例
+
+```typescript
+export function csvTools(plane: Plane): AgentKitToolV1[] {
+  return [
+    {
+      id: 'workbench.csv-loader.load',
+      effect: 'write',
+      description: '加载 CSV 并保存项目摘要',
+      version: '0.1.0',
+      capabilities: ['file-access', 'data-query'],  // 新增：声明能力标签
+      input: { /* ... */ },
+      async execute(value, context) { /* ... */ }
+    },
+    // ...
+  ]
+}
+```
+
+### 为什么重要
+
+Bay Agent 在创建工作项时会：
+1. 分析任务描述，识别需要的工具类型（文件操作、数据查询、外部服务等）
+2. 调用 `list_mode_tool_bindings` 查询哪些 Agent 模式拥有哪些能力标签的工具
+3. 选择拥有所需工具的模式派发任务
+4. 如果没有匹配的模式，报告缺失的能力，提示用户启用相应的 Agent
+
+**针对 DeepSeek V4.1 1017**：此模型已广泛部署于 DSH 用户环境，在处理工具选择时：
+- 能力标签提供了**明确的语义锚点**，比纯文本 description 更容易被模型准确解析
+- 枚举类型的标签避免了自由文本推理中的歧义（例如"数据库操作"vs"API 调用"vs"数据查询"）
+- 标准化的能力分类让模型在多个工具间做选择时更稳定，减少了随机性
+
+如果不声明 `capabilities`：
+- Bay Agent 只能从工具的 `description` 文本推测用途（不可靠）
+- 派工时可能选错模式，导致 Worker 缺少所需工具而失败
+- 用户需要手动指定 `agentPreset`，失去了自动匹配的便利
+
+**最佳实践**：即使工具的用途从名称就很明显（如 `load_csv`），也建议显式声明 `capabilities`。这让 Bay Agent 的派工决策更可靠，特别是在面对多个候选模式时。
+
 ## 预检和交付
 
 在 DSH Creator 会话发起 `workbench package preflight` 时，调用已有工具 `workbench_package_check`。先检查源码目录，再检查最终制品。
@@ -98,12 +153,13 @@ export async function saveCsv(plane: Plane, project: Project,
 
 export function csvTools(plane: Plane): AgentKitToolV1[] {
   const definitions = [
-    { name: 'load', effect: 'write', description: '加载 CSV 并保存项目摘要', fields: { csv: csvText, expectedRevision: revision } },
-    { name: 'inspect', effect: 'read', description: '读取已加载的 CSV 摘要和版本', fields: {} },
-    { name: 'clear', effect: 'write', description: '清除项目中的 CSV 摘要', fields: { expectedRevision: revision } },
+    { name: 'load', effect: 'write', description: '加载 CSV 并保存项目摘要', fields: { csv: csvText, expectedRevision: revision }, capabilities: ['file-access', 'data-query'] },
+    { name: 'inspect', effect: 'read', description: '读取已加载的 CSV 摘要和版本', fields: {}, capabilities: ['data-query'] },
+    { name: 'clear', effect: 'write', description: '清除项目中的 CSV 摘要', fields: { expectedRevision: revision }, capabilities: ['file-access'] },
   ] as const
-  return definitions.map(({ name, effect, description, fields }) => ({
+  return definitions.map(({ name, effect, description, fields, capabilities }) => ({
     id: moduleId + '.' + name, effect, description, version: '0.1.0',
+    capabilities,
     input: { type: 'object', properties: fields, required: Object.keys(fields), additionalProperties: false },
     async execute(value, { workbenchId, sessionId, guest, signal }) {
       signal.throwIfAborted()
